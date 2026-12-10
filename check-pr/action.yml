@@ -1,0 +1,24 @@
+name: repo-triage check-pr
+description: Close a pull request that does not link an open issue with the ready label, unassigned or assigned to the author.
+author: Plotly
+
+inputs:
+  github-token:
+    description: Token for the GitHub API. The token needs pull-requests write and issues read.
+    default: ${{ github.token }}
+  ready-label:
+    description: Label that marks an issue as approved for a pull request
+    default: ready-for-pr
+  skip-labels:
+    description: Labels that turn off the check for a pull request, separated by commas
+    default: skip-issue-check
+  start-date:
+    description: Skip pull requests opened before this date, for example 2026-12-15. Leave empty to check every pull request.
+    default: ""
+  dry-run:
+    description: Log each change and make none
+    default: "false"
+
+runs:
+  using: node24
+  main: dist/index.mjs

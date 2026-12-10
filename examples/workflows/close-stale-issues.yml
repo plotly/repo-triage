@@ -1,0 +1,31 @@
+name: Close stale issues
+
+# CAUTION: The first live run acts on the whole backlog after start-date. Review the dry-run log before you set dry-run to false.
+on:
+  schedule:
+    # Pick a different minute in each repository
+    - cron: "45 6 * * *"
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Log the actions and change no issue
+        type: boolean
+        default: true
+
+# Queue a second run instead of overlapping, so two runs never post the same message
+concurrency:
+  group: close-stale-issues
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+
+jobs:
+  close-stale-issues:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: plotly/repo-triage/stale-issues@<full-commit-sha> # vX.Y.Z
+        with:
+          start-date: ${{ vars.ISSUE_CHECK_START_DATE }}
+          # Change to `${{ inputs.dry-run || false }}` after you review the first run
+          dry-run: true

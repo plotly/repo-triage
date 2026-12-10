@@ -1,0 +1,33 @@
+{
+  "name": "repo-triage",
+  "version": "0.0.0",
+  "private": true,
+  "description": "GitHub Actions that enforce an issue-first contribution process",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node --disable-warning=ExperimentalWarning scripts/build.ts",
+    "format": "biome check --write .",
+    "lint": "biome check .",
+    "test": "vitest run",
+    "typecheck": "tsc",
+    "verify": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "dependencies": {
+    "@actions/core": "3.0.1",
+    "@actions/github": "9.1.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "24.19.4",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  },
+  "allowScripts": {
+    "esbuild": false
+  }
+}

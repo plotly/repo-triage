@@ -1,0 +1,33 @@
+name: repo-triage stale-issues
+description: Remove idle assignees and the ready label from ready issues, and close needs-info issues whose author does not reply.
+author: Plotly
+
+inputs:
+  github-token:
+    description: Token for the GitHub API. The token needs issues write.
+    default: ${{ github.token }}
+  ready-label:
+    description: Label that marks an issue as approved for a pull request
+    default: ready-for-pr
+  needs-info-label:
+    description: Label that marks an issue that waits for information from its author
+    default: needs-info
+  days-before-unassign:
+    description: Days without a pull request from an assignee before the removal of the assignee
+    default: "30"
+  days-before-unready:
+    description: Days without an assignee or a pull request before the removal of the ready label
+    default: "180"
+  days-before-needs-info-close:
+    description: Days without a reply from the author before the close of a needs-info issue
+    default: "21"
+  start-date:
+    description: Skip issues opened before this date, for example 2026-12-15. Leave empty to include every issue.
+    default: ""
+  dry-run:
+    description: Log each change and make none. Set false after you review the first run.
+    default: "true"
+
+runs:
+  using: node24
+  main: dist/index.mjs

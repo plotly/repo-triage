@@ -1,0 +1,25 @@
+name: Check PR linked issue
+
+# WARNING: pull_request_target runs with a write token. Never check out or run code from the pull request in this workflow.
+# CAUTION: Keep this file name. The repository Actions policy that allows pull_request_target names this file.
+on:
+  pull_request_target:
+    types: [opened, reopened, edited]
+
+concurrency:
+  group: check-pr-linked-issue-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  issues: read
+  pull-requests: write
+
+jobs:
+  check-pr-linked-issue:
+    # Skip bots before the job starts, so a Dependabot pull request uses no runner
+    if: github.event.pull_request.state == 'open' && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: plotly/repo-triage/check-pr@<full-commit-sha> # vX.Y.Z
+        with:
+          start-date: ${{ vars.ISSUE_CHECK_START_DATE }}

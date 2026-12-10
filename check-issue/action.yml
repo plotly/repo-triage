@@ -1,0 +1,18 @@
+name: repo-triage check-issue
+description: Close a new issue that did not come from an issue template.
+author: Plotly
+
+inputs:
+  github-token:
+    description: Token for the GitHub API. The token needs issues write and contents read.
+    default: ${{ github.token }}
+  templates-path:
+    description: Folder of the issue templates on the default branch
+    default: .github/ISSUE_TEMPLATE
+  dry-run:
+    description: Log each change and make none
+    default: "false"
+
+runs:
+  using: node24
+  main: dist/index.mjs

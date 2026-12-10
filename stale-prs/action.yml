@@ -1,0 +1,27 @@
+name: repo-triage stale-prs
+description: Warn, then close, pull requests that wait on the author after a maintainer review.
+author: Plotly
+
+inputs:
+  github-token:
+    description: Token for the GitHub API. The token needs pull-requests write and issues write.
+    default: ${{ github.token }}
+  stale-label:
+    description: Label that marks a pull request after the warning
+    default: stale
+  days-before-stale:
+    description: Days without a response from the author before the warning
+    default: "14"
+  days-before-close:
+    description: Days after the warning before the close
+    default: "14"
+  start-date:
+    description: Skip pull requests opened before this date, for example 2026-12-15. Leave empty to include every pull request.
+    default: ""
+  dry-run:
+    description: Log each change and make none. Set false after you review the first run.
+    default: "true"
+
+runs:
+  using: node24
+  main: dist/index.mjs
