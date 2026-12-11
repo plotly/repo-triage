@@ -1,0 +1,18 @@
+# repo-triage changelog
+
+For more context, read the [release notes](https://github.com/plotly/repo-triage/releases).
+
+To see all merged commits on the main branch that will be part of the next repo-triage release, go to:
+
+<https://github.com/plotly/repo-triage/compare/vX.Y.Z...main>
+
+where X.Y.Z is the semver of the most recent repo-triage release.
+
+## [0.1.0] -- 2026-12-11
+
+### Added
+
+- Add `check-pr` to close a pull request that does not link an open issue with the ready label, unassigned or assigned to the author
+- Add `check-issue` to close a new issue that did not come from an issue template
+- Add `stale-issues` to remove idle assignees and the ready label from ready issues, and to close needs-info issues whose author does not reply
+- Add `stale-prs` to warn, then close, pull requests that wait on the author after a maintainer review
