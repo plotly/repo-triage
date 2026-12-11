@@ -139,7 +139,7 @@ The app needs these repository permissions: Issues read and write, Pull requests
 ## Security
 
 - The actions never check out or run code from a pull request. They read files only from the default branch through the API, and they run no shell commands.
-- Pin each action to a full commit SHA with a version comment. This repository publishes no major version tag such as `v1`. Let Dependabot update the pin:
+- Pin each action to a full commit SHA with a version comment. This repository publishes no major version tag such as `v1`. Let Dependabot update the pin, and read [`CHANGELOG.md`](CHANGELOG.md) before you merge an update:
 
   ```yaml
   # .github/dependabot.yml
@@ -168,7 +168,7 @@ npm run verify
 
 `npm run verify` runs the linter, the type check, the tests, and the build. Commit the changed bundles in `*/dist/` with the source. CI fails when the bundles do not match the source.
 
-To release, run the Release workflow with a version such as `1.2.3`. The workflow verifies the source and the bundles, and creates the release and its tag.
+To release a new version, follow [RELEASE.md](RELEASE.md).
 
 ## Flowchart
 

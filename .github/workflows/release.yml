@@ -1,11 +1,8 @@
 name: Release
 
+# Releases the version in package.json. Follow RELEASE.md before you run it.
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: Version to release, for example 1.2.3
-        required: true
 
 permissions:
   contents: read
@@ -16,6 +13,14 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check the branch
+        if: github.ref_name != github.event.repository.default_branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          echo "Run the Release workflow on $DEFAULT_BRANCH" >&2
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -25,12 +30,38 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Check the version
-        env:
-          VERSION: ${{ inputs.version }}
+      - name: Read the version
+        id: version
         run: |
+          VERSION=$(node -p "require('./package.json').version")
           if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Version must look like 1.2.3" >&2
+            echo "The version in package.json must look like 1.2.3" >&2
+            exit 1
+          fi
+          # gh release create attaches the release to an existing tag, so a forgotten bump would release old code
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" > /dev/null; then
+            echo "v$VERSION already exists. Bump the version in package.json." >&2
+            exit 1
+          fi
+          LATEST=$(git ls-remote --tags --refs origin 'v*' | sed 's|.*refs/tags/v||' | { grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -n 1)
+          if [[ -n "$LATEST" && $(printf '%s\n' "$LATEST" "$VERSION" | sort -V | tail -n 1) != "$VERSION" ]]; then
+            echo "$VERSION is lower than the latest release, v$LATEST" >&2
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Read the changelog entry
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          # Print the lines under the heading of this version, up to the next version heading
+          awk -v heading="## [$VERSION]" '
+            index($0, heading) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "CHANGELOG.md has no entry for $VERSION" >&2
             exit 1
           fi
 
@@ -42,5 +73,5 @@ jobs:
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ inputs.version }}
-        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" --notes-file "$RUNNER_TEMP/notes.md"
