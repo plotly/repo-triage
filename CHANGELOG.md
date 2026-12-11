@@ -8,6 +8,12 @@ To see all merged commits on the main branch that will be part of the next repo-
 
 where X.Y.Z is the semver of the most recent repo-triage release.
 
+## [Unreleased] -- YYYY-MM-DD
+
+### Fixed
+
+- Run the needs-info rules of `stale-issues` when the ready rules fail, then fail the run
+
 ## [0.1.0] -- 2026-12-11
 
 ### Added

@@ -263,10 +263,22 @@ async function closeNeedsInfoIssues(env: StaleIssuesOptions, now: number): Promi
  * Posts a message for each removal and each close. Skips issues opened before the start date.
  * Makes one GraphQL request for each open ready issue and each open needs-info issue.
  *
+ * Runs the needs-info rules even when the ready rules throw, then throws the error of the ready rules.
+ *
  * @param options - Environment of the action, the labels, and the day counts
  */
 export async function staleIssues(options: StaleIssuesOptions): Promise<void> {
     const now = options.now ?? Date.now();
-    await releaseReadyIssues(options, now);
+    let readyFailed = false;
+    let readyError: unknown;
+    try {
+        await releaseReadyIssues(options, now);
+    } catch (error) {
+        // An error in the ready rules must not stop the needs-info rules for the day
+        readyFailed = true;
+        readyError = error;
+        options.logger.warning(`The ready rules failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
     await closeNeedsInfoIssues(options, now);
+    if (readyFailed) throw readyError;
 }

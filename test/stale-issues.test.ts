@@ -138,6 +138,32 @@ describe('staleIssues: ready rules', () => {
     });
 });
 
+describe('staleIssues: errors', () => {
+    it('runs the needs-info rule when the ready rules throw, then throws', async () => {
+        const { github, writes } = createMockGitHub({
+            listedIssues: [issue(1, 'ready-for-pr'), issue(2, 'needs-info')],
+            graphql: (_query, { number }) => {
+                if (number === 1) throw new Error('Server error');
+                return { repository: { issue: { timelineItems: { nodes: [labeled('needs-info', 22)] } } } };
+            }
+        });
+        const { env, logger } = createEnvironment(github);
+        await expect(
+            staleIssues({
+                ...env,
+                readyLabel: 'ready-for-pr',
+                needsInfoLabel: 'needs-info',
+                daysBeforeUnassign: 30,
+                daysBeforeUnready: 180,
+                daysBeforeNeedsInfoClose: 21,
+                now: NOW
+            })
+        ).rejects.toThrow('Server error');
+        expect(methods(writes)).toEqual(['issues.createComment', 'issues.update']);
+        expect(logger.lines).toContain('Warning: The ready rules failed: Server error');
+    });
+});
+
 describe('staleIssues: needs-info rule', () => {
     it('closes an issue whose author does not reply', async () => {
         const { writes } = await run([issue(2, 'needs-info')], { 2: { events: [labeled('needs-info', 22)] } });

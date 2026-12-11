@@ -22429,8 +22429,17 @@ async function closeNeedsInfoIssues(env, now) {
 }
 async function staleIssues(options) {
   const now = options.now ?? Date.now();
-  await releaseReadyIssues(options, now);
+  let readyFailed = false;
+  let readyError;
+  try {
+    await releaseReadyIssues(options, now);
+  } catch (error2) {
+    readyFailed = true;
+    readyError = error2;
+    options.logger.warning(`The ready rules failed: ${error2 instanceof Error ? error2.message : String(error2)}`);
+  }
   await closeNeedsInfoIssues(options, now);
+  if (readyFailed) throw readyError;
 }
 
 // node_modules/@actions/github/lib/context.js

@@ -153,6 +153,8 @@ The app needs these repository permissions: Issues read and write, Pull requests
         default-days: 7
   ```
 
+- Before you merge a pin update, review the source diff between the two tags, for example `https://github.com/plotly/repo-triage/compare/v0.1.0...v0.2.0`. The minified bundles in `dist/` are hard to read. The Release workflow makes sure that each bundle matches the source of its tag.
+
 ## Scheduled workflows
 
 - **CAUTION:** GitHub turns off scheduled workflows in a public repository after 60 days without activity in the repository. The stale actions then stop without a warning. If a repository is quiet, look at the workflow runs from time to time.
