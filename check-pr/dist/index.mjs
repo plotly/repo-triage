@@ -22349,10 +22349,11 @@ async function checkPr({
   readyLabel,
   skipLabels,
   baseBranches = [repo.defaultBranch],
+  pullRequestNumber = null,
   retryDelayMs = RETRY_DELAY_MS
 }) {
-  const pr = context3.payload.pull_request;
-  if (!pr) throw new Error("Run check-pr on a pull_request_target event");
+  const pr = pullRequestNumber ? (await github.rest.pulls.get({ owner: repo.owner, repo: repo.repo, pull_number: pullRequestNumber })).data : context3.payload.pull_request;
+  if (!pr) throw new Error("Run check-pr on a pull_request_target event, or set pull-request-number");
   const author = pr.user.login;
   if (pr.state !== "open") {
     logger.info("Skip: pull request is not open");
@@ -22362,7 +22363,9 @@ async function checkPr({
     logger.info(`Skip: base branch ${pr.base.ref} is not in base-branches`);
     return;
   }
-  if (startTime === null) {
+  if (pullRequestNumber) {
+    logger.info("Manual run, so the check ignores start-date");
+  } else if (startTime === null) {
     logger.info("No start-date, so the check covers every pull request");
   } else if (isBeforeStart(pr.created_at, startTime)) {
     logger.info("Skip: pull request opened before start-date");
@@ -26621,6 +26624,17 @@ function createAccessCheck(github, repo) {
 }
 
 // src/lib/inputs.ts
+function parseItemNumber(name, value) {
+  const text = value.trim();
+  if (!text) return null;
+  const number = Number(text);
+  if (!Number.isSafeInteger(number) || number < 1) {
+    throw new Error(
+      `Input ${name} must be a whole number of 1 or more, or empty. The value is ${JSON.stringify(value)}.`
+    );
+  }
+  return number;
+}
 function parseStartDate(value) {
   const text = value.trim();
   if (!text) return null;
@@ -26740,7 +26754,8 @@ await runAction(
     ...env,
     readyLabel: getInput("ready-label", { required: true }),
     skipLabels: parseList(getInput("skip-labels")),
-    baseBranches: parseBaseBranches(getInput("base-branches"), env.repo.defaultBranch)
+    baseBranches: parseBaseBranches(getInput("base-branches"), env.repo.defaultBranch),
+    pullRequestNumber: parseItemNumber("pull-request-number", getInput("pull-request-number"))
   })
 );
 /*! Bundled license information:

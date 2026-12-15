@@ -15,6 +15,26 @@ export function parseDays(name: string, value: string): number {
 }
 
 /**
+ * Parse the number of a pull request or an issue.
+ *
+ * @param name - Name of the input, for the error message
+ * @param value - Text of the input
+ * @returns The number, or `null` when the value is empty
+ * @throws When the value is not a whole number of 1 or more
+ */
+export function parseItemNumber(name: string, value: string): number | null {
+    const text = value.trim();
+    if (!text) return null;
+    const number = Number(text);
+    if (!Number.isSafeInteger(number) || number < 1) {
+        throw new Error(
+            `Input ${name} must be a whole number of 1 or more, or empty. The value is ${JSON.stringify(value)}.`
+        );
+    }
+    return number;
+}
+
+/**
  * Parse the start date.
  *
  * @param value - Text of the `start-date` input, for example `2026-12-15`

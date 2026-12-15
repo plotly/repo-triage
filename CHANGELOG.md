@@ -12,13 +12,14 @@ where X.Y.Z is the semver of the most recent repo-triage release.
 
 ### Added
 
-- Add the `base-branches` input to `check-pr`, `stale-prs`, and `stale-issues` to cover pull requests into more branches than the default branch. For those branches, the actions read the closing keywords in the pull request body.
+- Add the `base-branches` input to `check-pr`, `stale-prs`, and `stale-issues` to cover pull requests into more branches than the default branch [[#6](https://github.com/plotly/repo-triage/pull/6)]
+- Add the `pull-request-number` input to `check-pr` and the `issue-number` input to `check-issue`, and a `workflow_dispatch` trigger to their example workflows, for a manual run [[#8](https://github.com/plotly/repo-triage/pull/8)]
 
 ## [0.1.1] -- 2026-12-11
 
 ### Fixed
 
-- Run the needs-info rules of `stale-issues` when the ready rules fail, then fail the run
+- Run the `needs-info` rules of `stale-issues` when the ready rules fail, then fail the run
 
 ## [0.1.0] -- 2026-12-11
 

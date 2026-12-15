@@ -9,6 +9,9 @@ inputs:
   templates-path:
     description: Folder of the issue templates on the default branch
     default: .github/ISSUE_TEMPLATE
+  issue-number:
+    description: Number of the issue to check. Set it for a manual run with workflow_dispatch. Leave empty to check the issue of the event.
+    default: ""
   dry-run:
     description: Log each change and make none
     default: "false"

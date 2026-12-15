@@ -22,7 +22,7 @@ Each action posts a message when it closes an item, warns, or removes an assigne
 5. Add the Actions policy that allows `pull_request_target` for `.github/workflows/check-pr-linked-issue.yml`. Without the policy, the workflow fails with `startup_failure`.
 6. Copy the workflows from [`examples/workflows/`](examples/workflows/) to `.github/workflows/`. Replace `<full-commit-sha>` with the commit of a release, and keep the version comment.
 7. Update `CONTRIBUTING.md` and the pull request template. A contributor must link the issue with `Closes #<number>`.
-8. Add `dry-run: true` under `with:` in the two check workflows. Review the logs of the first few runs, then remove the line.
+8. In the two check workflows, change `${{ inputs.dry-run || false }}` to `true`. Review the logs of the first few runs, then change it back.
 9. Run the two stale workflows by hand, and review the log of each run. Then change `dry-run: true` to `${{ inputs.dry-run || false }}` in a reviewed pull request.
 
 If the organization allows only selected actions, add `plotly/repo-triage` to the allowed list.
@@ -38,18 +38,20 @@ All actions take these inputs:
 
 `check-pr`:
 
-| Input           | Default            | Description                                                                                                                                   |
-| --------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready-label`   | `ready-for-pr`     | Label that marks an issue as approved for a pull request. If the label does not exist, the check skips every pull request and logs a warning. |
-| `skip-labels`   | `skip-issue-check` | Labels that turn off the check for a pull request, separated by commas                                                                        |
-| `start-date`    | empty              | Skip pull requests opened before this date. Empty means no cutoff.                                                                            |
-| `base-branches` | empty              | Base branches to cover, separated by commas or new lines. Empty means the default branch only.                                                |
+| Input                 | Default            | Description                                                                                                                                   |
+| --------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready-label`         | `ready-for-pr`     | Label that marks an issue as approved for a pull request. If the label does not exist, the check skips every pull request and logs a warning. |
+| `skip-labels`         | `skip-issue-check` | Labels that turn off the check for a pull request, separated by commas                                                                        |
+| `start-date`          | empty              | Skip pull requests opened before this date. Empty means no cutoff.                                                                            |
+| `base-branches`       | empty              | Base branches to cover, separated by commas or new lines. Empty means the default branch only.                                                |
+| `pull-request-number` | empty              | Number of the pull request to check in a manual run. Empty means the pull request of the event. See [Manual runs](#manual-runs).              |
 
 `check-issue`:
 
-| Input            | Default                  | Description                                         |
-| ---------------- | ------------------------ | --------------------------------------------------- |
-| `templates-path` | `.github/ISSUE_TEMPLATE` | Folder of the issue templates on the default branch |
+| Input            | Default                  | Description                                                                                                        |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `templates-path` | `.github/ISSUE_TEMPLATE` | Folder of the issue templates on the default branch                                                                |
+| `issue-number`   | empty                    | Number of the issue to check in a manual run. Empty means the issue of the event. See [Manual runs](#manual-runs). |
 
 `stale-issues`:
 
@@ -78,6 +80,14 @@ All actions take these inputs:
 A dry run logs each change and makes none. The stale actions default to a dry run, because the first live run acts on the whole backlog after `start-date`.
 
 Each run logs the number of changes at the end. The stale actions also log the number of open items that they found. If `stale-issues` finds 0 issues for a label, compare the label inputs with the labels of the repository.
+
+## Manual runs
+
+Each example workflow has a `workflow_dispatch` trigger. To start a run, go to the Actions tab, select the workflow, and click **Run workflow**.
+
+- `check-pr` takes the number of one pull request. A manual run ignores `start-date`, so it can close a pull request opened before that date. The other skip rules still apply.
+- `check-issue` takes the number of one issue. A manual run does not skip the issue when the user who starts the run has the triage role or more.
+- The stale workflows take no number. A manual run covers the same items as a scheduled run, and `start-date` applies.
 
 ## Reopen a pull request
 

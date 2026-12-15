@@ -147,6 +147,8 @@ export interface CheckPrOptions extends ActionEnvironment {
     skipLabels: string[];
     /** Base branches to check. The default is the default branch only. */
     baseBranches?: string[];
+    /** Number of the pull request to check in place of the pull request of the event, for a manual run */
+    pullRequestNumber?: number | null;
     retryDelayMs?: number;
 }
 
@@ -162,8 +164,10 @@ export interface CheckPrOptions extends ActionEnvironment {
  * If a new pull request links no issue, waits 10 seconds and asks GitHub again.
  * For a pull request into another branch, the linked issues are the issues that the body closes with a closing keyword, such as `Closes #12`.
  *
- * @param options - Environment of the action, the ready label, the skip labels, and the base branches
- * @throws When the event has no pull request
+ * When `pullRequestNumber` is set, gets that pull request from the API in place of the pull request of the event, and ignores the start date.
+ *
+ * @param options - Environment of the action, the ready label, the skip labels, the base branches, and the pull request number
+ * @throws When the event has no pull request and `pullRequestNumber` is not set
  */
 export async function checkPr({
     github,
@@ -177,10 +181,14 @@ export async function checkPr({
     readyLabel,
     skipLabels,
     baseBranches = [repo.defaultBranch],
+    pullRequestNumber = null,
     retryDelayMs = RETRY_DELAY_MS
 }: CheckPrOptions): Promise<void> {
-    const pr = context.payload.pull_request as PullRequestPayload | undefined;
-    if (!pr) throw new Error('Run check-pr on a pull_request_target event');
+    const pr = pullRequestNumber
+        ? ((await github.rest.pulls.get({ owner: repo.owner, repo: repo.repo, pull_number: pullRequestNumber }))
+              .data as PullRequestPayload)
+        : (context.payload.pull_request as PullRequestPayload | undefined);
+    if (!pr) throw new Error('Run check-pr on a pull_request_target event, or set pull-request-number');
     const author = pr.user.login;
 
     if (pr.state !== 'open') {
@@ -191,7 +199,10 @@ export async function checkPr({
         logger.info(`Skip: base branch ${pr.base.ref} is not in base-branches`);
         return;
     }
-    if (startTime === null) {
+    if (pullRequestNumber) {
+        // A maintainer who names a pull request wants it checked, also when it is older than start-date
+        logger.info('Manual run, so the check ignores start-date');
+    } else if (startTime === null) {
         logger.info('No start-date, so the check covers every pull request');
     } else if (isBeforeStart(pr.created_at, startTime)) {
         logger.info('Skip: pull request opened before start-date');

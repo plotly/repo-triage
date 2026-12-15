@@ -18,6 +18,9 @@ inputs:
   base-branches:
     description: Base branches of the pull requests to cover, separated by commas or new lines, for example "main, dev". If you want to cover the default branch, include it in the list. Leave empty to cover only the default branch.
     default: ""
+  pull-request-number:
+    description: Number of the pull request to check. Set it for a manual run with workflow_dispatch. A manual run ignores start-date. Leave empty to check the pull request of the event.
+    default: ""
   dry-run:
     description: Log each change and make none
     default: "false"

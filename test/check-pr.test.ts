@@ -175,6 +175,56 @@ describe('checkPr', () => {
     });
 });
 
+describe('checkPr: manual run', () => {
+    async function runManual(
+        pr: Record<string, unknown> | undefined,
+        linked: LinkedIssue[] = [],
+        startTime: number | null = null
+    ) {
+        const { github, writes, graphqlCalls } = createMockGitHub({
+            labels: ['ready-for-pr'],
+            pullRequests: pr ? { 50: pr } : {},
+            graphql: () => linkedIssuesResponse(linked)
+        });
+        // A workflow_dispatch event has no pull request
+        const { env, logger } = createEnvironment(github, { payload: { inputs: {} }, startTime });
+        await checkPr({ ...env, readyLabel: 'ready-for-pr', skipLabels: [], pullRequestNumber: 50, retryDelayMs: 0 });
+        return { writes, graphqlCalls, logger };
+    }
+
+    it('checks the pull request of the number and closes it without a retry', async () => {
+        const { writes, graphqlCalls } = await runManual(pullRequest());
+        expect(graphqlCalls).toHaveLength(1);
+        expect(methods(writes)).toEqual(['issues.createComment', 'pulls.update']);
+        expect(writes[0]?.[1]).toMatchObject({ issue_number: 50 });
+    });
+
+    it('passes the pull request of the number when it links a ready issue', async () => {
+        const { writes } = await runManual(pullRequest(), [{ number: 7, labels: ['ready-for-pr'] }]);
+        expect(writes).toEqual([]);
+    });
+
+    it('checks the pull request of the number when it opened before the start date', async () => {
+        const { writes, logger } = await runManual(pullRequest(), [], Date.parse('2027-01-01'));
+        expect(methods(writes)).toEqual(['issues.createComment', 'pulls.update']);
+        expect(logger.lines).toContain('Manual run, so the check ignores start-date');
+    });
+
+    it('skips the pull request of the number when it is closed', async () => {
+        const { writes, logger } = await runManual(pullRequest({ state: 'closed' }));
+        expect(writes).toEqual([]);
+        expect(logger.lines).toContain('Skip: pull request is not open');
+    });
+
+    it('fails when the event has no pull request and no number is set', async () => {
+        const { github } = createMockGitHub();
+        const { env } = createEnvironment(github, { payload: {} });
+        await expect(checkPr({ ...env, readyLabel: 'ready-for-pr', skipLabels: [] })).rejects.toThrow(
+            'set pull-request-number'
+        );
+    });
+});
+
 describe('checkPr: base branches', () => {
     const baseBranches = ['main', 'dev'];
     const intoDev = (body: string | null) => ({ base: { ref: 'dev' }, body });

@@ -4,6 +4,17 @@ name: Check issue template
 on:
   issues:
     types: [opened]
+  # Check one issue by hand
+  workflow_dispatch:
+    inputs:
+      issue-number:
+        description: Number of the issue to check
+        type: number
+        required: true
+      dry-run:
+        description: Log the actions and change no issue
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -14,3 +25,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: plotly/repo-triage/check-issue@<full-commit-sha> # vX.Y.Z
+        with:
+          issue-number: ${{ inputs.issue-number }}
+          dry-run: ${{ inputs.dry-run || false }}
