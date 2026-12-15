@@ -1,6 +1,6 @@
 import type { ActionEnvironment } from '../lib/entry.ts';
 import { listRepoFiles, readRepoFile } from '../lib/repo-files.ts';
-import { type GitHub, labelName, type Repo } from '../lib/types.ts';
+import { type ApiLabel, type GitHub, labelName, type Repo } from '../lib/types.ts';
 
 /**
  * Collect the labels that one issue template applies.
@@ -46,15 +46,19 @@ export async function readTemplateLabels(github: GitHub, repo: Repo, path: strin
     return [...labels];
 }
 
-/** Fields of the `issues` event payload that the check reads */
+/** Fields of the `issues` event payload or of a REST issue that the check reads */
 interface IssuePayload {
     number: number;
+    state?: string;
+    pull_request?: unknown;
     user: { login: string; type: string };
-    labels?: { name: string }[];
+    labels?: ApiLabel[];
 }
 
 export interface CheckIssueOptions extends ActionEnvironment {
     templatesPath: string;
+    /** Number of the issue to check in place of the issue of the event, for a manual run */
+    issueNumber?: number | null;
 }
 
 /**
@@ -65,8 +69,11 @@ export interface CheckIssueOptions extends ActionEnvironment {
  * If no template label remains, logs a warning and leaves the issue open.
  * Skips an issue from a bot or from a user with triage access or more. Also skips an issue whose event a user with triage access or more triggered, for example by a transfer from another repository.
  *
- * @param options - Environment of the action and the template folder
- * @throws When the event has no issue
+ * When `issueNumber` is set, gets that issue from the API in place of the issue of the event.
+ * Then skips the issue when it is not open, and does not apply the rule for the user who triggered the event, because that user started the run.
+ *
+ * @param options - Environment of the action, the template folder, and the issue number
+ * @throws When the event has no issue and `issueNumber` is not set, or when `issueNumber` is the number of a pull request
  */
 export async function checkIssue({
     github,
@@ -76,11 +83,21 @@ export async function checkIssue({
     act,
     messages,
     isMaintainer,
-    templatesPath
+    templatesPath,
+    issueNumber = null
 }: CheckIssueOptions): Promise<void> {
-    const issue = context.payload.issue as IssuePayload | undefined;
-    if (!issue) throw new Error('Run check-issue on an issues event');
+    const issue = issueNumber
+        ? ((await github.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: issueNumber }))
+              .data as IssuePayload)
+        : (context.payload.issue as IssuePayload | undefined);
+    if (!issue) throw new Error('Run check-issue on an issues event, or set issue-number');
+    if (issue.pull_request) throw new Error(`#${issue.number} is a pull request. Set issue-number to an issue.`);
     const author = issue.user.login;
+
+    if (issueNumber && issue.state !== 'open') {
+        logger.info('Skip: issue is not open');
+        return;
+    }
 
     if (issue.user.type === 'Bot') {
         logger.info(`Skip: ${author} is a bot`);
@@ -91,7 +108,7 @@ export async function checkIssue({
         return;
     }
     // A maintainer who transfers an issue from another repository triggers the event for an issue that the maintainer did not write
-    const sender: string | undefined = context.payload.sender?.login;
+    const sender: string | undefined = issueNumber ? undefined : context.payload.sender?.login;
     if (sender && sender !== author && (await isMaintainer(sender))) {
         logger.info(`Skip: ${sender} has triage access and triggered the event`);
         return;
@@ -120,7 +137,7 @@ export async function checkIssue({
         return;
     }
 
-    const labels = (issue.labels ?? []).map((label) => label.name);
+    const labels = (issue.labels ?? []).map(labelName);
     if (labels.some((label) => usable.includes(label))) {
         logger.info(`Pass: issue has a template label (${labels.join(', ')})`);
         return;

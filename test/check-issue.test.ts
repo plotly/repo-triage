@@ -84,6 +84,66 @@ describe('checkIssue', () => {
         );
     });
 
+    describe('manual run', () => {
+        const restIssue = (overrides: Record<string, unknown> = {}) => ({
+            number: 9,
+            state: 'open',
+            user: { login: 'drive-by', type: 'User' },
+            labels: [{ name: 'not-a-template' }],
+            ...overrides
+        });
+
+        async function runManual(issue: Record<string, unknown>) {
+            const { github, writes } = createMockGitHub({
+                roles: { maintainer: 'triage' },
+                files: TEMPLATES,
+                labels: ['bug', 'feature'],
+                issues: { 9: issue }
+            });
+            // The maintainer who starts the run is the sender of the workflow_dispatch event
+            const { env, logger } = createEnvironment(github, { payload: { sender: { login: 'maintainer' } } });
+            await checkIssue({ ...env, templatesPath: '.github/ISSUE_TEMPLATE', issueNumber: 9 });
+            return { writes, logger };
+        }
+
+        it('closes the issue of the number when a maintainer starts the run', async () => {
+            const { writes } = await runManual(restIssue());
+            expect(methods(writes)).toEqual(['issues.createComment', 'issues.update']);
+            expect(writes[0]?.[1]).toMatchObject({ issue_number: 9 });
+        });
+
+        it('passes the issue of the number when it has a template label', async () => {
+            const { writes } = await runManual(restIssue({ labels: [{ name: 'bug' }] }));
+            expect(writes).toEqual([]);
+        });
+
+        it('skips the issue of the number when it is closed', async () => {
+            const { writes, logger } = await runManual(restIssue({ state: 'closed' }));
+            expect(writes).toEqual([]);
+            expect(logger.lines).toContain('Skip: issue is not open');
+        });
+
+        it.each([
+            ['a bot', { user: { login: 'renovate[bot]', type: 'Bot' } }],
+            ['a maintainer', { user: { login: 'maintainer', type: 'User' } }]
+        ])('skips the issue of the number from %s', async (_name, overrides) => {
+            const { writes } = await runManual(restIssue(overrides));
+            expect(writes).toEqual([]);
+        });
+
+        it('fails when the number is a pull request', async () => {
+            await expect(runManual(restIssue({ pull_request: {} }))).rejects.toThrow('#9 is a pull request');
+        });
+
+        it('fails when the event has no issue and no number is set', async () => {
+            const { github } = createMockGitHub();
+            const { env } = createEnvironment(github, { payload: {} });
+            await expect(checkIssue({ ...env, templatesPath: '.github/ISSUE_TEMPLATE' })).rejects.toThrow(
+                'set issue-number'
+            );
+        });
+    });
+
     it('leaves the issue open when no template label exists', async () => {
         const { writes, logger } = await run({ mock: { labels: [] } });
         expect(writes).toEqual([]);

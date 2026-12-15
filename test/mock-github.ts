@@ -25,6 +25,8 @@ export interface MockOptions {
     pulls?: { base: { ref: string }; state?: string }[];
     /** Response of `issues.get`, by issue number. Other numbers do not exist. */
     issues?: Record<number, unknown>;
+    /** Response of `pulls.get`, by pull request number. Other numbers do not exist. */
+    pullRequests?: Record<number, unknown>;
     /** Response of a GraphQL request, by the `number` variable */
     graphql?: (query: string, variables: { number: number }) => unknown;
 }
@@ -76,6 +78,11 @@ export function createMockGitHub(options: MockOptions = {}) {
             },
             pulls: {
                 update: write('pulls.update'),
+                get: async ({ pull_number }: { pull_number: number }) => {
+                    const pr = options.pullRequests?.[pull_number];
+                    if (!pr) throw notFound();
+                    return { data: pr };
+                },
                 list: async ({ base, state = 'open' }: { base: string; state?: string }) => ({
                     data: (options.pulls ?? []).filter(
                         (pr) => pr.base.ref === base && (state === 'all' || (pr.state ?? 'open') === state)

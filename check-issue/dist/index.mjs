@@ -22309,11 +22309,17 @@ async function checkIssue({
   act,
   messages,
   isMaintainer,
-  templatesPath
+  templatesPath,
+  issueNumber = null
 }) {
-  const issue2 = context3.payload.issue;
-  if (!issue2) throw new Error("Run check-issue on an issues event");
+  const issue2 = issueNumber ? (await github.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: issueNumber })).data : context3.payload.issue;
+  if (!issue2) throw new Error("Run check-issue on an issues event, or set issue-number");
+  if (issue2.pull_request) throw new Error(`#${issue2.number} is a pull request. Set issue-number to an issue.`);
   const author = issue2.user.login;
+  if (issueNumber && issue2.state !== "open") {
+    logger.info("Skip: issue is not open");
+    return;
+  }
   if (issue2.user.type === "Bot") {
     logger.info(`Skip: ${author} is a bot`);
     return;
@@ -22322,7 +22328,7 @@ async function checkIssue({
     logger.info(`Skip: ${author} has triage access`);
     return;
   }
-  const sender = context3.payload.sender?.login;
+  const sender = issueNumber ? void 0 : context3.payload.sender?.login;
   if (sender && sender !== author && await isMaintainer(sender)) {
     logger.info(`Skip: ${sender} has triage access and triggered the event`);
     return;
@@ -22346,7 +22352,7 @@ async function checkIssue({
     logger.warning(`Skip: found no usable template labels in ${templatesPath}`);
     return;
   }
-  const labels = (issue2.labels ?? []).map((label) => label.name);
+  const labels = (issue2.labels ?? []).map(labelName);
   if (labels.some((label) => usable.includes(label))) {
     logger.info(`Pass: issue has a template label (${labels.join(", ")})`);
     return;
@@ -26568,6 +26574,17 @@ function createAccessCheck(github, repo) {
 }
 
 // src/lib/inputs.ts
+function parseItemNumber(name, value) {
+  const text = value.trim();
+  if (!text) return null;
+  const number = Number(text);
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(number) || number < 1) {
+    throw new Error(
+      `Input ${name} must be a whole number of 1 or more, or empty. The value is ${JSON.stringify(value)}.`
+    );
+  }
+  return number;
+}
 function parseStartDate(value) {
   const text = value.trim();
   if (!text) return null;
@@ -26680,7 +26697,8 @@ async function runAction(check) {
 await runAction(
   (env) => checkIssue({
     ...env,
-    templatesPath: getInput("templates-path", { required: true })
+    templatesPath: getInput("templates-path", { required: true }),
+    issueNumber: parseItemNumber("issue-number", getInput("issue-number"))
   })
 );
 /*! Bundled license information:

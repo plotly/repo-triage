@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseClosingIssues } from '../src/lib/closing-issues.ts';
-import { parseBaseBranches, parseDays, parseStartDate } from '../src/lib/inputs.ts';
+import { parseBaseBranches, parseDays, parseItemNumber, parseStartDate } from '../src/lib/inputs.ts';
 import { createMessageLoader } from '../src/lib/messages.ts';
 import { REPO } from './mock-github.ts';
 
@@ -17,6 +17,15 @@ describe('inputs', () => {
         expect(parseStartDate('')).toBeNull();
         expect(parseStartDate(' 2026-12-15 ')).toBe(Date.parse('2026-12-15'));
         expect(() => parseStartDate('soon')).toThrow('start-date');
+    });
+
+    it('parses the number of a pull request or an issue', () => {
+        expect(parseItemNumber('issue-number', '')).toBeNull();
+        expect(parseItemNumber('issue-number', ' 42 ')).toBe(42);
+        expect(() => parseItemNumber('issue-number', '0')).toThrow('issue-number');
+        expect(() => parseItemNumber('issue-number', '#42')).toThrow('whole number');
+        expect(() => parseItemNumber('issue-number', '1.5')).toThrow('whole number');
+        expect(() => parseItemNumber('issue-number', '1e3')).toThrow('whole number');
     });
 
     it('parses the base branches', () => {
