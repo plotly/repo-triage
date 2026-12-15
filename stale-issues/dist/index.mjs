@@ -22246,6 +22246,20 @@ function getIDToken(aud) {
   });
 }
 
+// src/lib/closing-issues.ts
+var CLOSING_REFERENCE = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? (?:([\w.-]+)\/([\w.-]+))?#(\d+)\b/gi;
+var MAX_ISSUE_NUMBER = 2 ** 31 - 1;
+function parseClosingIssues(body, repo) {
+  const fullName = `${repo.owner}/${repo.repo}`.toLowerCase();
+  const numbers = /* @__PURE__ */ new Set();
+  for (const [, owner, name, digits] of body.matchAll(CLOSING_REFERENCE)) {
+    if (owner && name && `${owner}/${name}`.toLowerCase() !== fullName) continue;
+    const number = Number(digits);
+    if (number > 0 && number <= MAX_ISSUE_NUMBER) numbers.add(number);
+  }
+  return [...numbers];
+}
+
 // src/lib/time.ts
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var latest = (times) => Math.max(0, ...times);
@@ -22305,16 +22319,57 @@ async function listOpenIssues(env, label) {
   }
   return current;
 }
+async function listBodyLinkedPrs(env, now) {
+  const { github, repo, logger, daysBeforeUnassign, daysBeforeUnready } = env;
+  const linked = /* @__PURE__ */ new Map();
+  const cutoff = now - Math.max(daysBeforeUnassign, daysBeforeUnready) * DAY_MS;
+  const branches = (env.baseBranches ?? []).filter((branch) => branch !== repo.defaultBranch);
+  for (const base of branches) {
+    const params = { owner: repo.owner, repo: repo.repo, base, per_page: 100 };
+    const open2 = await github.paginate(github.rest.pulls.list, { ...params, state: "open" });
+    const closed = await github.paginate(
+      github.rest.pulls.list,
+      { ...params, state: "closed", sort: "updated", direction: "desc" },
+      (response, done) => {
+        const recent = response.data.filter((pr) => Date.parse(pr.updated_at) >= cutoff);
+        if (recent.length < response.data.length) done();
+        return recent;
+      }
+    );
+    logger.info(`Found ${open2.length} open and ${closed.length} recently closed pull requests into ${base}`);
+    for (const pr of [...open2, ...closed]) {
+      const linkedPr = {
+        number: pr.number,
+        createdAt: pr.created_at,
+        closedAt: pr.closed_at,
+        state: pr.state === "open" ? "OPEN" : pr.merged_at ? "MERGED" : "CLOSED",
+        author: pr.user ? { login: pr.user.login } : null
+      };
+      for (const number of parseClosingIssues(pr.body ?? "", repo)) {
+        linked.set(number, [...linked.get(number) ?? [], linkedPr]);
+      }
+    }
+  }
+  return linked;
+}
 async function releaseReadyIssues(env, now) {
   const { github, repo, act, messages, isMaintainer, readyLabel, daysBeforeUnassign, daysBeforeUnready } = env;
-  for (const issue2 of await listOpenIssues(env, readyLabel)) {
+  const issues = await listOpenIssues(env, readyLabel);
+  const bodyLinked = issues.length > 0 ? await listBodyLinkedPrs(env, now) : /* @__PURE__ */ new Map();
+  for (const issue2 of issues) {
     const { repository } = await github.graphql(ISSUE_ACTIVITY_QUERY, {
       owner: repo.owner,
       repo: repo.repo,
       number: issue2.number
     });
     const events2 = repository.issue.timelineItems.nodes;
-    const prs = repository.issue.closedByPullRequestsReferences.nodes;
+    const githubPrs = repository.issue.closedByPullRequestsReferences.nodes;
+    const prs = [
+      ...githubPrs,
+      ...(bodyLinked.get(issue2.number) ?? []).filter(
+        (pr) => !githubPrs.some((other) => other.number === pr.number)
+      )
+    ];
     let unassignTime = latest(eventTimes(events2, (event) => event.__typename === "UnassignedEvent"));
     const remaining = [];
     for (const { login } of issue2.assignees ?? []) {
@@ -26661,6 +26716,11 @@ function parseStartDate(value) {
   }
   return time;
 }
+var parseList = (value) => value.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+function parseBaseBranches(value, defaultBranch) {
+  const branches = [...new Set(parseList(value))];
+  return branches.length > 0 ? branches : [defaultBranch];
+}
 
 // messages/issue-needs-info-close.md
 var issue_needs_info_close_default = "@{user}, we asked for more information on this issue but haven't heard back in {days} days, so we're going to close it for now.\n\nWhen you have the information, add it in a comment and ask a maintainer to reopen this issue. We'll be happy to take another look.\n";
@@ -26767,7 +26827,8 @@ await runAction(
     needsInfoLabel: getInput("needs-info-label", { required: true }),
     daysBeforeUnassign: days("days-before-unassign"),
     daysBeforeUnready: days("days-before-unready"),
-    daysBeforeNeedsInfoClose: days("days-before-needs-info-close")
+    daysBeforeNeedsInfoClose: days("days-before-needs-info-close"),
+    baseBranches: parseBaseBranches(getInput("base-branches"), env.repo.defaultBranch)
   })
 );
 /*! Bundled license information:

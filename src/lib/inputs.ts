@@ -44,3 +44,15 @@ export const parseList = (value: string): string[] =>
         .split(/[,\n]/)
         .map((item) => item.trim())
         .filter(Boolean);
+
+/**
+ * Parse the base branches.
+ *
+ * @param value - Text of the `base-branches` input, with names separated by commas or new lines
+ * @param defaultBranch - Default branch of the repository
+ * @returns The branch names without duplicates, or only the default branch when the value is empty
+ */
+export function parseBaseBranches(value: string, defaultBranch: string): string[] {
+    const branches = [...new Set(parseList(value))];
+    return branches.length > 0 ? branches : [defaultBranch];
+}

@@ -27,7 +27,11 @@ const pr = (number: number, overrides: Record<string, unknown> = {}) => ({
 
 const staleLabel = [{ name: 'stale' }];
 
-async function run(prs: ReturnType<typeof pr>[], activity: Record<number, Activity>, options: EnvironmentOptions = {}) {
+async function run(
+    prs: ReturnType<typeof pr>[],
+    activity: Record<number, Activity>,
+    options: EnvironmentOptions & { baseBranches?: string[] } = {}
+) {
     const { github, writes, graphqlCalls } = createMockGitHub({
         roles: { maintainer: 'maintain' },
         pulls: prs,
@@ -61,7 +65,14 @@ async function run(prs: ReturnType<typeof pr>[], activity: Record<number, Activi
         }
     });
     const { env, logger } = createEnvironment(github, options);
-    await stalePrs({ ...env, staleLabel: 'stale', daysBeforeStale: 14, daysBeforeClose: 14, now: NOW });
+    await stalePrs({
+        ...env,
+        staleLabel: 'stale',
+        daysBeforeStale: 14,
+        daysBeforeClose: 14,
+        baseBranches: options.baseBranches,
+        now: NOW
+    });
     return { writes, logger, graphqlCalls };
 }
 
@@ -148,7 +159,17 @@ describe('stalePrs', () => {
     });
 
     it('skips pull requests into another base branch', async () => {
-        const { writes } = await run([pr(1, { base: { ref: 'next' } })], { 1: { reviews: [review(30)] } });
+        const { writes } = await run([pr(1, { base: { ref: 'dev' } })], { 1: { reviews: [review(30)] } });
         expect(writes).toEqual([]);
+    });
+
+    it('covers pull requests into each listed base branch', async () => {
+        const { writes, logger } = await run(
+            [pr(1), pr(2, { base: { ref: 'dev' } }), pr(3, { base: { ref: 'other' } })],
+            { 1: { reviews: [review(30)] }, 2: { reviews: [review(30)] }, 3: { reviews: [review(30)] } },
+            { baseBranches: ['main', 'dev'] }
+        );
+        expect(writes.map(([, params]) => params.issue_number)).toEqual([1, 1, 2, 2]);
+        expect(logger.lines).toContain('Found 1 open pull requests into dev');
     });
 });

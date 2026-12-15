@@ -23,3 +23,5 @@ jobs:
       - uses: plotly/repo-triage/check-pr@<full-commit-sha> # vX.Y.Z
         with:
           start-date: ${{ vars.ISSUE_CHECK_START_DATE }}
+          # To cover pull requests into more branches, list every branch, for example `main, dev`. Give the same list to check-pr, stale-prs, and stale-issues.
+          # base-branches: main, dev

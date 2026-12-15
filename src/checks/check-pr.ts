@@ -1,11 +1,21 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { parseClosingIssues } from '../lib/closing-issues.ts';
 import type { ActionEnvironment } from '../lib/entry.ts';
 import type { MessageName } from '../lib/messages.ts';
 import { isBeforeStart } from '../lib/time.ts';
-import { type GitHub, isNotFound, type Repo } from '../lib/types.ts';
+import { type ApiLabel, type GitHub, isNotFound, labelName, type Repo } from '../lib/types.ts';
 
 // GitHub can link the issues of a new pull request a few seconds after the `opened` event
 const RETRY_DELAY_MS = 10_000;
+
+// The same limit as the GraphQL query
+const MAX_LINKED_ISSUES = 10;
+
+// A reference to a pull request also costs a request, so a long body cannot cause many requests
+const MAX_ISSUE_REQUESTS = 30;
+
+// GitHub answers 404 for a number without an issue, 410 for a deleted issue, and 422 for a number that it rejects
+const MISSING_ISSUE_STATUSES = [404, 410, 422];
 
 const LINKED_ISSUES_QUERY = `
     query($owner: String!, $repo: String!, $number: Int!) {
@@ -57,6 +67,17 @@ interface PullRequestPayload {
     user: { login: string; type: string };
     labels: { name: string }[];
     base: { ref: string };
+    body?: string | null;
+}
+
+/** Fields of a REST issue that the check reads */
+interface RestIssue {
+    number: number;
+    state: string;
+    repository_url: string;
+    pull_request?: unknown;
+    labels: ApiLabel[];
+    assignees?: { login: string }[] | null;
 }
 
 async function labelExists(github: GitHub, repo: Repo, name: string): Promise<boolean> {
@@ -85,9 +106,47 @@ async function getLinkedIssues(github: GitHub, repo: Repo, number: number): Prom
         }));
 }
 
+/**
+ * Get the issues that a pull request body closes with a closing keyword.
+ *
+ * Makes one REST request for each referenced number, and stops after 10 issues or 30 requests.
+ * Ignores a number that is a pull request, an issue that does not exist, and an issue that moved to another repository.
+ *
+ * @param github - Octokit client
+ * @param repo - Repository of the pull request
+ * @param body - Pull request body
+ * @returns The linked issues
+ */
+async function getIssuesFromBody(github: GitHub, repo: Repo, body: string): Promise<LinkedIssue[]> {
+    const issues: LinkedIssue[] = [];
+    const repoUrl = `/repos/${repo.owner}/${repo.repo}`.toLowerCase();
+    for (const number of parseClosingIssues(body, repo).slice(0, MAX_ISSUE_REQUESTS)) {
+        if (issues.length >= MAX_LINKED_ISSUES) break;
+        let issue: RestIssue;
+        try {
+            issue = (await github.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number }))
+                .data as RestIssue;
+        } catch (error) {
+            if (MISSING_ISSUE_STATUSES.includes((error as { status?: number } | null)?.status ?? 0)) continue;
+            throw error;
+        }
+        // The API follows the redirect of an issue that moved to another repository
+        if (issue.pull_request || !issue.repository_url.toLowerCase().endsWith(repoUrl)) continue;
+        issues.push({
+            number: issue.number,
+            isOpen: issue.state === 'open',
+            labels: issue.labels.map(labelName),
+            assignees: (issue.assignees ?? []).map((assignee) => assignee.login)
+        });
+    }
+    return issues;
+}
+
 export interface CheckPrOptions extends ActionEnvironment {
     readyLabel: string;
     skipLabels: string[];
+    /** Base branches to check. The default is the default branch only. */
+    baseBranches?: string[];
     retryDelayMs?: number;
 }
 
@@ -96,11 +155,14 @@ export interface CheckPrOptions extends ActionEnvironment {
  *
  * A pull request passes when one linked issue in this repository is open, has the ready label, and either has no assignee or has the author as an assignee.
  * On a failure, posts the message for the first failed check and closes the pull request.
- * Skips a pull request that is not open, targets a branch other than the default branch, opened before the start date, from a bot, with a skip label, or from a user with triage access or more.
+ * Skips a pull request that is not open, targets a branch not in `baseBranches`, opened before the start date, from a bot, with a skip label, or from a user with triage access or more.
  * Also skips the pull request and logs a warning when the ready label does not exist in the repository.
- * If a new pull request links no issue, waits 10 seconds and asks GitHub again.
  *
- * @param options - Environment of the action, the ready label, and the skip labels
+ * For a pull request into the default branch, the linked issues are the issues that GitHub links.
+ * If a new pull request links no issue, waits 10 seconds and asks GitHub again.
+ * For a pull request into another branch, the linked issues are the issues that the body closes with a closing keyword, such as `Closes #12`.
+ *
+ * @param options - Environment of the action, the ready label, the skip labels, and the base branches
  * @throws When the event has no pull request
  */
 export async function checkPr({
@@ -114,6 +176,7 @@ export async function checkPr({
     startTime,
     readyLabel,
     skipLabels,
+    baseBranches = [repo.defaultBranch],
     retryDelayMs = RETRY_DELAY_MS
 }: CheckPrOptions): Promise<void> {
     const pr = context.payload.pull_request as PullRequestPayload | undefined;
@@ -124,8 +187,8 @@ export async function checkPr({
         logger.info('Skip: pull request is not open');
         return;
     }
-    if (pr.base.ref !== repo.defaultBranch) {
-        logger.info(`Skip: base branch ${pr.base.ref} is not the default branch`);
+    if (!baseBranches.includes(pr.base.ref)) {
+        logger.info(`Skip: base branch ${pr.base.ref} is not in base-branches`);
         return;
     }
     if (startTime === null) {
@@ -153,10 +216,17 @@ export async function checkPr({
         return;
     }
 
-    let issues = await getLinkedIssues(github, repo, pr.number);
-    if (issues.length === 0 && context.payload.action === 'opened') {
-        await sleep(retryDelayMs);
+    let issues: LinkedIssue[];
+    if (pr.base.ref === repo.defaultBranch) {
         issues = await getLinkedIssues(github, repo, pr.number);
+        if (issues.length === 0 && context.payload.action === 'opened') {
+            await sleep(retryDelayMs);
+            issues = await getLinkedIssues(github, repo, pr.number);
+        }
+    } else {
+        // GitHub links issues only to pull requests into the default branch
+        logger.info(`Read the linked issues from the body, because ${pr.base.ref} is not the default branch`);
+        issues = await getIssuesFromBody(github, repo, pr.body ?? '');
     }
 
     // A closed issue keeps its labels, so its ready label does not approve new work

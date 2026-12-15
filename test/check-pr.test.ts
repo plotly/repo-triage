@@ -26,6 +26,15 @@ const linkedIssuesResponse = (issues: LinkedIssue[]) => ({
     }
 });
 
+const restIssue = (number: number, overrides: Record<string, unknown> = {}) => ({
+    number,
+    state: 'open',
+    repository_url: `https://api.github.com/repos/${REPO.owner}/${REPO.repo}`,
+    labels: [{ name: 'ready-for-pr' }],
+    assignees: [],
+    ...overrides
+});
+
 const pullRequest = (overrides: Record<string, unknown> = {}) => ({
     number: 50,
     state: 'open',
@@ -42,7 +51,8 @@ async function run({
     action = 'opened',
     mock = {},
     startTime = null,
-    readyLabel = 'ready-for-pr'
+    readyLabel = 'ready-for-pr',
+    baseBranches
 }: {
     linked?: LinkedIssue[];
     pr?: Record<string, unknown>;
@@ -50,6 +60,7 @@ async function run({
     mock?: MockOptions;
     startTime?: number | null;
     readyLabel?: string;
+    baseBranches?: string[];
 } = {}) {
     const { github, writes, graphqlCalls } = createMockGitHub({
         roles: { maintainer: 'maintain' },
@@ -61,7 +72,7 @@ async function run({
         payload: { action, pull_request: pullRequest(pr) },
         startTime
     });
-    await checkPr({ ...env, readyLabel, skipLabels: ['skip-issue-check'], retryDelayMs: 0 });
+    await checkPr({ ...env, readyLabel, skipLabels: ['skip-issue-check'], baseBranches, retryDelayMs: 0 });
     return { writes, logger, graphqlCalls };
 }
 
@@ -157,9 +168,122 @@ describe('checkPr', () => {
     });
 
     it('skips a pull request into another base branch', async () => {
-        const { writes, graphqlCalls, logger } = await run({ pr: { base: { ref: 'next' } } });
+        const { writes, graphqlCalls, logger } = await run({ pr: { base: { ref: 'dev' } } });
         expect(graphqlCalls).toEqual([]);
         expect(writes).toEqual([]);
-        expect(logger.lines).toContain('Skip: base branch next is not the default branch');
+        expect(logger.lines).toContain('Skip: base branch dev is not in base-branches');
+    });
+});
+
+describe('checkPr: base branches', () => {
+    const baseBranches = ['main', 'dev'];
+    const intoDev = (body: string | null) => ({ base: { ref: 'dev' }, body });
+
+    it('uses the issues that GitHub links for a pull request into the default branch', async () => {
+        const { writes, graphqlCalls } = await run({
+            baseBranches,
+            linked: [{ number: 7, labels: ['ready-for-pr'] }],
+            pr: { body: 'Closes #8' }
+        });
+        expect(graphqlCalls).toHaveLength(1);
+        expect(writes).toEqual([]);
+    });
+
+    it('passes a pull request into another listed branch whose body closes a ready issue', async () => {
+        const { writes, graphqlCalls, logger } = await run({
+            baseBranches,
+            pr: intoDev('Closes #7'),
+            mock: { issues: { 7: restIssue(7) } }
+        });
+        expect(graphqlCalls).toEqual([]);
+        expect(writes).toEqual([]);
+        expect(logger.lines).toContain('Pass: issue #7 is ready and open to drive-by');
+    });
+
+    it('closes a pull request into another listed branch whose body closes no issue, without a retry', async () => {
+        const { writes, graphqlCalls } = await run({ baseBranches, pr: intoDev(null) });
+        expect(graphqlCalls).toEqual([]);
+        expect(methods(writes)).toEqual(['issues.createComment', 'pulls.update']);
+        expect(firstComment(writes)).toContain("This pull request isn't linked to an issue");
+    });
+
+    it.each([
+        ['an issue that is not ready', restIssue(7, { labels: [] }), "The linked issue #7 doesn't have the"],
+        ['a closed issue', restIssue(7, { state: 'closed' }), 'the linked issue #7 has been closed'],
+        [
+            'an issue assigned to another user',
+            restIssue(7, { assignees: [{ login: 'someone' }] }),
+            'The linked issue #7 is assigned to another user'
+        ]
+    ])('closes a pull request into another listed branch whose body closes %s', async (_name, issue, text) => {
+        const { writes } = await run({ baseBranches, pr: intoDev('Fixes #7'), mock: { issues: { 7: issue } } });
+        expect(methods(writes)).toEqual(['issues.createComment', 'pulls.update']);
+        expect(firstComment(writes)).toContain(text);
+    });
+
+    it.each([
+        ['a pull request', restIssue(7, { pull_request: {} })],
+        [
+            'an issue that moved to another repository',
+            restIssue(7, { repository_url: 'https://api.github.com/repos/plotly/other' })
+        ],
+        ['an issue that does not exist', undefined]
+    ])('ignores a reference to %s', async (_name, issue) => {
+        const { writes } = await run({
+            baseBranches,
+            pr: intoDev('Resolves #7'),
+            mock: { issues: issue ? { 7: issue } : {} }
+        });
+        expect(firstComment(writes)).toContain("This pull request isn't linked to an issue");
+    });
+
+    it('passes when one of the referenced issues passes', async () => {
+        const { writes } = await run({
+            baseBranches,
+            pr: intoDev('Fixes #6\nCloses plotly/example#7'),
+            mock: { issues: { 6: restIssue(6, { labels: [] }), 7: restIssue(7) } }
+        });
+        expect(writes).toEqual([]);
+    });
+
+    it('checks 10 issues at most and skips references to pull requests', async () => {
+        const pulls = Object.fromEntries(
+            Array.from({ length: 12 }, (_, index) => [index + 1, restIssue(index + 1, { pull_request: {} })])
+        );
+        const notReady = Object.fromEntries(
+            Array.from({ length: 10 }, (_, index) => [index + 20, restIssue(index + 20, { labels: [] })])
+        );
+        const references = [...Object.keys(pulls), ...Object.keys(notReady), '40'].map((number) => `Closes #${number}`);
+        const { writes } = await run({
+            baseBranches,
+            pr: intoDev(references.join('\n')),
+            mock: { issues: { ...pulls, ...notReady, 40: restIssue(40) } }
+        });
+        expect(firstComment(writes)).toContain("The linked issue #20 doesn't have the");
+    });
+
+    it('fails the run on an unexpected error from the issue request', async () => {
+        const { github } = createMockGitHub({ labels: ['ready-for-pr'] });
+        github.rest.issues.get = (async () => {
+            throw Object.assign(new Error('Server error'), { status: 500 });
+        }) as unknown as typeof github.rest.issues.get;
+        const { env } = createEnvironment(github, {
+            payload: { action: 'opened', pull_request: pullRequest(intoDev('Closes #7')) }
+        });
+        await expect(checkPr({ ...env, readyLabel: 'ready-for-pr', skipLabels: [], baseBranches })).rejects.toThrow(
+            'Server error'
+        );
+    });
+
+    it('skips a pull request into the default branch when the list does not include it', async () => {
+        const { writes, graphqlCalls } = await run({ baseBranches: ['dev'], pr: { body: 'Closes #7' } });
+        expect(graphqlCalls).toEqual([]);
+        expect(writes).toEqual([]);
+    });
+
+    it('skips a pull request into a branch that is not listed', async () => {
+        const { writes, graphqlCalls } = await run({ baseBranches, pr: { base: { ref: 'other' }, body: 'Closes #7' } });
+        expect(graphqlCalls).toEqual([]);
+        expect(writes).toEqual([]);
     });
 });
