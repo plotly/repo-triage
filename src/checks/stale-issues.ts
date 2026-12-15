@@ -1,3 +1,4 @@
+import { parseClosingIssues } from '../lib/closing-issues.ts';
 import type { ActionEnvironment } from '../lib/entry.ts';
 import { DAY_MS, isBeforeStart, latest } from '../lib/time.ts';
 
@@ -88,6 +89,8 @@ export interface StaleIssuesOptions extends ActionEnvironment {
     daysBeforeUnready: number;
     /** Days without a reply from the author before the close of a needs-info issue */
     daysBeforeNeedsInfoClose: number;
+    /** Base branches of the linked pull requests. The default is the default branch only. */
+    baseBranches?: string[];
     /** Current time in milliseconds since the epoch */
     now?: number;
 }
@@ -111,16 +114,68 @@ async function listOpenIssues(env: StaleIssuesOptions, label: string): Promise<L
     return current;
 }
 
+/**
+ * Find the pull requests into the other base branches that close an issue with a closing keyword in the body.
+ *
+ * Lists every open pull request into each base branch other than the default branch.
+ * Also lists the closed pull requests that changed in the longer of the two ready periods, because an older close cannot change a result.
+ *
+ * @param env - Environment of the action, the day counts, and the base branches
+ * @param now - Current time in milliseconds since the epoch
+ * @returns The pull requests, by the number of the issue that each one closes
+ */
+async function listBodyLinkedPrs(env: StaleIssuesOptions, now: number): Promise<Map<number, LinkedPr[]>> {
+    const { github, repo, logger, daysBeforeUnassign, daysBeforeUnready } = env;
+    const linked = new Map<number, LinkedPr[]>();
+    const cutoff = now - Math.max(daysBeforeUnassign, daysBeforeUnready) * DAY_MS;
+    const branches = (env.baseBranches ?? []).filter((branch) => branch !== repo.defaultBranch);
+    for (const base of branches) {
+        const params = { owner: repo.owner, repo: repo.repo, base, per_page: 100 } as const;
+        const open = await github.paginate(github.rest.pulls.list, { ...params, state: 'open' });
+        const closed = await github.paginate(
+            github.rest.pulls.list,
+            { ...params, state: 'closed', sort: 'updated', direction: 'desc' },
+            (response, done) => {
+                const recent = response.data.filter((pr) => Date.parse(pr.updated_at) >= cutoff);
+                if (recent.length < response.data.length) done();
+                return recent;
+            }
+        );
+        logger.info(`Found ${open.length} open and ${closed.length} recently closed pull requests into ${base}`);
+        for (const pr of [...open, ...closed]) {
+            const linkedPr: LinkedPr = {
+                number: pr.number,
+                createdAt: pr.created_at,
+                closedAt: pr.closed_at,
+                state: pr.state === 'open' ? 'OPEN' : pr.merged_at ? 'MERGED' : 'CLOSED',
+                author: pr.user ? { login: pr.user.login } : null
+            };
+            for (const number of parseClosingIssues(pr.body ?? '', repo)) {
+                linked.set(number, [...(linked.get(number) ?? []), linkedPr]);
+            }
+        }
+    }
+    return linked;
+}
+
 async function releaseReadyIssues(env: StaleIssuesOptions, now: number): Promise<void> {
     const { github, repo, act, messages, isMaintainer, readyLabel, daysBeforeUnassign, daysBeforeUnready } = env;
-    for (const issue of await listOpenIssues(env, readyLabel)) {
+    const issues = await listOpenIssues(env, readyLabel);
+    const bodyLinked = issues.length > 0 ? await listBodyLinkedPrs(env, now) : new Map<number, LinkedPr[]>();
+    for (const issue of issues) {
         const { repository } = await github.graphql<IssueActivityResult>(ISSUE_ACTIVITY_QUERY, {
             owner: repo.owner,
             repo: repo.repo,
             number: issue.number
         });
         const events = repository.issue.timelineItems.nodes;
-        const prs = repository.issue.closedByPullRequestsReferences.nodes;
+        const githubPrs = repository.issue.closedByPullRequestsReferences.nodes;
+        const prs = [
+            ...githubPrs,
+            ...(bodyLinked.get(issue.number) ?? []).filter(
+                (pr) => !githubPrs.some((other) => other.number === pr.number)
+            )
+        ];
 
         let unassignTime = latest(eventTimes(events, (event) => event.__typename === 'UnassignedEvent'));
 
@@ -256,16 +311,19 @@ async function closeNeedsInfoIssues(env: StaleIssuesOptions, now: number): Promi
  *   The count starts at the latest of the label, the close of a linked pull request, and an assignee removal.
  *
  * A linked pull request is one that GitHub links to the issue. GitHub links only pull requests into the default branch.
+ * A pull request into another branch in `baseBranches` is also linked when its body closes the issue with a closing keyword, such as `Closes #12`.
+ * For those branches, the rules see open pull requests and pull requests that closed in the longer of the two ready periods.
  *
  * The needs-info rule counts from the latest time a user added the needs-info label. A reply is a comment from the issue author after that time.
  * Removes the label from an issue whose author replied. Closes an issue as not planned after `daysBeforeNeedsInfoClose` days without a reply.
  *
  * Posts a message for each removal and each close. Skips issues opened before the start date.
  * Makes one GraphQL request for each open ready issue and each open needs-info issue.
+ * Lists the pull requests of each base branch other than the default branch once per run.
  *
  * Runs the needs-info rules even when the ready rules throw, then throws the error of the ready rules.
  *
- * @param options - Environment of the action, the labels, and the day counts
+ * @param options - Environment of the action, the labels, the day counts, and the base branches
  */
 export async function staleIssues(options: StaleIssuesOptions): Promise<void> {
     const now = options.now ?? Date.now();

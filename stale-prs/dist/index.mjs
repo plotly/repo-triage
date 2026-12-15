@@ -22292,17 +22292,22 @@ async function stalePrs({
   staleLabel,
   daysBeforeStale,
   daysBeforeClose,
+  baseBranches = [repo.defaultBranch],
   now = Date.now()
 }) {
   const { owner, repo: repoName } = repo;
-  const prs = await github.paginate(github.rest.pulls.list, {
-    owner,
-    repo: repoName,
-    state: "open",
-    base: repo.defaultBranch,
-    per_page: 100
-  });
-  logger.info(`Found ${prs.length} open pull requests into ${repo.defaultBranch}`);
+  const prs = [];
+  for (const base of baseBranches) {
+    const branchPrs = await github.paginate(github.rest.pulls.list, {
+      owner,
+      repo: repoName,
+      state: "open",
+      base,
+      per_page: 100
+    });
+    logger.info(`Found ${branchPrs.length} open pull requests into ${base}`);
+    prs.push(...branchPrs);
+  }
   let skippedOld = 0;
   for (const pr of prs) {
     if (isBeforeStart(pr.created_at, startTime)) {
@@ -26582,6 +26587,11 @@ function parseStartDate(value) {
   }
   return time;
 }
+var parseList = (value) => value.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+function parseBaseBranches(value, defaultBranch) {
+  const branches = [...new Set(parseList(value))];
+  return branches.length > 0 ? branches : [defaultBranch];
+}
 
 // messages/issue-needs-info-close.md
 var issue_needs_info_close_default = "@{user}, we asked for more information on this issue but haven't heard back in {days} days, so we're going to close it for now.\n\nWhen you have the information, add it in a comment and ask a maintainer to reopen this issue. We'll be happy to take another look.\n";
@@ -26686,7 +26696,8 @@ await runAction(
     ...env,
     staleLabel: getInput("stale-label", { required: true }),
     daysBeforeStale: days("days-before-stale"),
-    daysBeforeClose: days("days-before-close")
+    daysBeforeClose: days("days-before-close"),
+    baseBranches: parseBaseBranches(getInput("base-branches"), env.repo.defaultBranch)
   })
 );
 /*! Bundled license information:

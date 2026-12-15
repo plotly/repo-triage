@@ -22249,15 +22249,33 @@ function getIDToken(aud) {
 // src/checks/check-pr.ts
 import { setTimeout as sleep } from "node:timers/promises";
 
+// src/lib/closing-issues.ts
+var CLOSING_REFERENCE = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):? (?:([\w.-]+)\/([\w.-]+))?#(\d+)\b/gi;
+var MAX_ISSUE_NUMBER = 2 ** 31 - 1;
+function parseClosingIssues(body, repo) {
+  const fullName = `${repo.owner}/${repo.repo}`.toLowerCase();
+  const numbers = /* @__PURE__ */ new Set();
+  for (const [, owner, name, digits] of body.matchAll(CLOSING_REFERENCE)) {
+    if (owner && name && `${owner}/${name}`.toLowerCase() !== fullName) continue;
+    const number = Number(digits);
+    if (number > 0 && number <= MAX_ISSUE_NUMBER) numbers.add(number);
+  }
+  return [...numbers];
+}
+
 // src/lib/time.ts
 var DAY_MS = 24 * 60 * 60 * 1e3;
 var isBeforeStart = (createdAt, startTime) => startTime !== null && Date.parse(createdAt) < startTime;
 
 // src/lib/types.ts
+var labelName = (label) => typeof label === "string" ? label : label.name ?? "";
 var isNotFound = (error2) => error2?.status === 404;
 
 // src/checks/check-pr.ts
 var RETRY_DELAY_MS = 1e4;
+var MAX_LINKED_ISSUES = 10;
+var MAX_ISSUE_REQUESTS = 30;
+var MISSING_ISSUE_STATUSES = [404, 410, 422];
 var LINKED_ISSUES_QUERY = `
     query($owner: String!, $repo: String!, $number: Int!) {
         repository(owner: $owner, name: $repo) {
@@ -22297,6 +22315,28 @@ async function getLinkedIssues(github, repo, number) {
     assignees: issue2.assignees.nodes.map((assignee) => assignee.login)
   }));
 }
+async function getIssuesFromBody(github, repo, body) {
+  const issues = [];
+  const repoUrl = `/repos/${repo.owner}/${repo.repo}`.toLowerCase();
+  for (const number of parseClosingIssues(body, repo).slice(0, MAX_ISSUE_REQUESTS)) {
+    if (issues.length >= MAX_LINKED_ISSUES) break;
+    let issue2;
+    try {
+      issue2 = (await github.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number })).data;
+    } catch (error2) {
+      if (MISSING_ISSUE_STATUSES.includes(error2?.status ?? 0)) continue;
+      throw error2;
+    }
+    if (issue2.pull_request || !issue2.repository_url.toLowerCase().endsWith(repoUrl)) continue;
+    issues.push({
+      number: issue2.number,
+      isOpen: issue2.state === "open",
+      labels: issue2.labels.map(labelName),
+      assignees: (issue2.assignees ?? []).map((assignee) => assignee.login)
+    });
+  }
+  return issues;
+}
 async function checkPr({
   github,
   context: context3,
@@ -22308,6 +22348,7 @@ async function checkPr({
   startTime,
   readyLabel,
   skipLabels,
+  baseBranches = [repo.defaultBranch],
   retryDelayMs = RETRY_DELAY_MS
 }) {
   const pr = context3.payload.pull_request;
@@ -22317,8 +22358,8 @@ async function checkPr({
     logger.info("Skip: pull request is not open");
     return;
   }
-  if (pr.base.ref !== repo.defaultBranch) {
-    logger.info(`Skip: base branch ${pr.base.ref} is not the default branch`);
+  if (!baseBranches.includes(pr.base.ref)) {
+    logger.info(`Skip: base branch ${pr.base.ref} is not in base-branches`);
     return;
   }
   if (startTime === null) {
@@ -22344,10 +22385,16 @@ async function checkPr({
     logger.warning(`Skip: the ${readyLabel} label does not exist in the repository`);
     return;
   }
-  let issues = await getLinkedIssues(github, repo, pr.number);
-  if (issues.length === 0 && context3.payload.action === "opened") {
-    await sleep(retryDelayMs);
+  let issues;
+  if (pr.base.ref === repo.defaultBranch) {
     issues = await getLinkedIssues(github, repo, pr.number);
+    if (issues.length === 0 && context3.payload.action === "opened") {
+      await sleep(retryDelayMs);
+      issues = await getLinkedIssues(github, repo, pr.number);
+    }
+  } else {
+    logger.info(`Read the linked issues from the body, because ${pr.base.ref} is not the default branch`);
+    issues = await getIssuesFromBody(github, repo, pr.body ?? "");
   }
   const openIssues = issues.filter((issue3) => issue3.isOpen);
   const readyIssues = openIssues.filter((issue3) => issue3.labels.includes(readyLabel));
@@ -26586,6 +26633,10 @@ function parseStartDate(value) {
   return time;
 }
 var parseList = (value) => value.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+function parseBaseBranches(value, defaultBranch) {
+  const branches = [...new Set(parseList(value))];
+  return branches.length > 0 ? branches : [defaultBranch];
+}
 
 // messages/issue-needs-info-close.md
 var issue_needs_info_close_default = "@{user}, we asked for more information on this issue but haven't heard back in {days} days, so we're going to close it for now.\n\nWhen you have the information, add it in a comment and ask a maintainer to reopen this issue. We'll be happy to take another look.\n";
@@ -26688,7 +26739,8 @@ await runAction(
   (env) => checkPr({
     ...env,
     readyLabel: getInput("ready-label", { required: true }),
-    skipLabels: parseList(getInput("skip-labels"))
+    skipLabels: parseList(getInput("skip-labels")),
+    baseBranches: parseBaseBranches(getInput("base-branches"), env.repo.defaultBranch)
   })
 );
 /*! Bundled license information:

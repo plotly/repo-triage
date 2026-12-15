@@ -21,8 +21,10 @@ export interface MockOptions {
     labels?: string[];
     /** Items for `issues.listForRepo`. The mock filters them by label. */
     listedIssues?: { labels: { name: string }[] }[];
-    /** Items for `pulls.list`. The mock filters them by base branch. */
-    pulls?: { base: { ref: string } }[];
+    /** Items for `pulls.list`. The mock filters them by base branch and by state, which defaults to `open`. */
+    pulls?: { base: { ref: string }; state?: string }[];
+    /** Response of `issues.get`, by issue number. Other numbers do not exist. */
+    issues?: Record<number, unknown>;
     /** Response of a GraphQL request, by the `number` variable */
     graphql?: (query: string, variables: { number: number }) => unknown;
 }
@@ -61,6 +63,11 @@ export function createMockGitHub(options: MockOptions = {}) {
                         issue.labels.some((label) => label.name === labels)
                     )
                 }),
+                get: async ({ issue_number }: { issue_number: number }) => {
+                    const issue = options.issues?.[issue_number];
+                    if (!issue) throw notFound();
+                    return { data: issue };
+                },
                 getLabel: async ({ name }: { name: string }) => {
                     if (!options.labels?.includes(name)) throw notFound();
                     return { data: { name } };
@@ -69,8 +76,10 @@ export function createMockGitHub(options: MockOptions = {}) {
             },
             pulls: {
                 update: write('pulls.update'),
-                list: async ({ base }: { base: string }) => ({
-                    data: (options.pulls ?? []).filter((pr) => pr.base.ref === base)
+                list: async ({ base, state = 'open' }: { base: string; state?: string }) => ({
+                    data: (options.pulls ?? []).filter(
+                        (pr) => pr.base.ref === base && (state === 'all' || (pr.state ?? 'open') === state)
+                    )
                 })
             },
             repos: {
@@ -98,8 +107,13 @@ export function createMockGitHub(options: MockOptions = {}) {
         },
         paginate: async (
             method: (params: Record<string, unknown>) => Promise<{ data: unknown[] }>,
-            params: Record<string, unknown>
-        ) => (await method(params)).data
+            params: Record<string, unknown>,
+            map?: (response: { data: unknown[] }, done: () => void) => unknown[]
+        ) => {
+            // The mock serves one page, so `done` has nothing to stop
+            const response = await method(params);
+            return map ? map(response, () => {}) : response.data;
+        }
     };
 
     return { github: github as unknown as GitHub, writes, graphqlCalls };

@@ -38,11 +38,12 @@ All actions take these inputs:
 
 `check-pr`:
 
-| Input         | Default            | Description                                                                                                                                   |
-| ------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ready-label` | `ready-for-pr`     | Label that marks an issue as approved for a pull request. If the label does not exist, the check skips every pull request and logs a warning. |
-| `skip-labels` | `skip-issue-check` | Labels that turn off the check for a pull request, separated by commas                                                                        |
-| `start-date`  | empty              | Skip pull requests opened before this date. Empty means no cutoff.                                                                            |
+| Input           | Default            | Description                                                                                                                                   |
+| --------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready-label`   | `ready-for-pr`     | Label that marks an issue as approved for a pull request. If the label does not exist, the check skips every pull request and logs a warning. |
+| `skip-labels`   | `skip-issue-check` | Labels that turn off the check for a pull request, separated by commas                                                                        |
+| `start-date`    | empty              | Skip pull requests opened before this date. Empty means no cutoff.                                                                            |
+| `base-branches` | empty              | Base branches to cover, separated by commas or new lines. Empty means the default branch only.                                                |
 
 `check-issue`:
 
@@ -52,23 +53,25 @@ All actions take these inputs:
 
 `stale-issues`:
 
-| Input                          | Default        | Description                                                                      |
-| ------------------------------ | -------------- | -------------------------------------------------------------------------------- |
-| `ready-label`                  | `ready-for-pr` | Label that marks an issue as approved for a pull request                         |
-| `needs-info-label`             | `needs-info`   | Label that marks an issue that waits for information from its author             |
-| `days-before-unassign`         | `30`           | Days without a pull request from an assignee before the removal of the assignee  |
-| `days-before-unready`          | `180`          | Days without an assignee or a pull request before the removal of the ready label |
-| `days-before-needs-info-close` | `21`           | Days without a reply from the author before the close                            |
-| `start-date`                   | empty          | Skip issues opened before this date. Empty means no cutoff.                      |
+| Input                          | Default        | Description                                                                                                       |
+| ------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `ready-label`                  | `ready-for-pr` | Label that marks an issue as approved for a pull request                                                          |
+| `needs-info-label`             | `needs-info`   | Label that marks an issue that waits for information from its author                                              |
+| `days-before-unassign`         | `30`           | Days without a pull request from an assignee before the removal of the assignee                                   |
+| `days-before-unready`          | `180`          | Days without an assignee or a pull request before the removal of the ready label                                  |
+| `days-before-needs-info-close` | `21`           | Days without a reply from the author before the close                                                             |
+| `start-date`                   | empty          | Skip issues opened before this date. Empty means no cutoff.                                                       |
+| `base-branches`                | empty          | Base branches of the linked pull requests, separated by commas or new lines. Empty means the default branch only. |
 
 `stale-prs`:
 
-| Input               | Default | Description                                                        |
-| ------------------- | ------- | ------------------------------------------------------------------ |
-| `stale-label`       | `stale` | Label that marks a pull request after the warning                  |
-| `days-before-stale` | `14`    | Days without a response from the author before the warning         |
-| `days-before-close` | `14`    | Days after the warning before the close                            |
-| `start-date`        | empty   | Skip pull requests opened before this date. Empty means no cutoff. |
+| Input               | Default | Description                                                                                    |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------- |
+| `stale-label`       | `stale` | Label that marks a pull request after the warning                                              |
+| `days-before-stale` | `14`    | Days without a response from the author before the warning                                     |
+| `days-before-close` | `14`    | Days after the warning before the close                                                        |
+| `start-date`        | empty   | Skip pull requests opened before this date. Empty means no cutoff.                             |
+| `base-branches`     | empty   | Base branches to cover, separated by commas or new lines. Empty means the default branch only. |
 
 ## Dry run
 
@@ -109,11 +112,24 @@ Placeholders:
 
 ## Base branches
 
-The actions cover only pull requests into the default branch:
+By default, the actions cover only pull requests into the default branch. To cover more branches, set `base-branches` to the full list, for example `main, dev`. If you want to cover the default branch, include it in the list. Give the same list to `check-pr`, `stale-prs`, and `stale-issues`.
 
-- `check-pr` skips a pull request into any other branch
-- `stale-prs` lists only pull requests into the default branch
-- `stale-issues` counts only the pull requests that GitHub links to the issue. GitHub links only pull requests into the default branch.
+GitHub links an issue only to a pull request into the default branch. For a pull request into another listed branch, `check-pr` and `stale-issues` read the closing keywords in the pull request body:
+
+- A keyword is `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`, or `resolved`, in any case
+- After the keyword comes an optional colon, a space, and `#12` or `owner/repo#12`
+- The issue must be in the same repository
+- Each issue needs its own keyword, for example `Closes #10, closes #12`
+
+The actions read only this syntax, which GitHub documents in [Linking a pull request to an issue](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+
+Each action handles the listed branches as follows:
+
+- `check-pr` checks the first 10 issues that the body closes, with the same rules as the issues that GitHub links. It reads at most 30 references.
+- `stale-prs` lists the open pull requests of each branch
+- `stale-issues` counts a pull request as linked when its body closes the issue. It reads the open pull requests, and the closed pull requests that changed in the longer of the two ready periods. It always counts the pull requests that GitHub links, also when the list does not include the default branch.
+
+- **NOTE:** A merge into a branch other than the default branch does not close the issue. After the merge, `stale-issues` counts the pull request as closed. The unassign period of the assignee then starts at the merge.
 
 ## Identity
 

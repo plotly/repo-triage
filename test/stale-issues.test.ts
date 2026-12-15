@@ -40,14 +40,29 @@ const commented = (login: string, days: number) => ({
     author: { login }
 });
 
+/** Pull request from `pulls.list` */
+const pull = (number: number, base: string, body: string, overrides: Record<string, unknown> = {}) => ({
+    number,
+    base: { ref: base },
+    body,
+    state: 'open',
+    created_at: daysAgo(200),
+    updated_at: daysAgo(1),
+    closed_at: null,
+    merged_at: null,
+    user: { login: 'busy' },
+    ...overrides
+});
+
 async function run(
     issues: ReturnType<typeof issue>[],
     activity: Record<number, Activity>,
-    options: EnvironmentOptions & Partial<StaleIssuesOptions> = {}
+    { pulls, ...options }: EnvironmentOptions & Partial<StaleIssuesOptions> & { pulls?: ReturnType<typeof pull>[] } = {}
 ) {
     const { github, writes } = createMockGitHub({
         roles: { maintainer: 'write' },
         listedIssues: issues,
+        pulls,
         graphql: (_query, { number }) => {
             const data = activity[number] ?? {};
             return {
@@ -134,6 +149,75 @@ describe('staleIssues: ready rules', () => {
 
     it('keeps the ready label inside the unready period', async () => {
         const { writes } = await run([issue(1, 'ready-for-pr')], { 1: { events: [labeled('ready-for-pr', 179)] } });
+        expect(writes).toEqual([]);
+    });
+});
+
+describe('staleIssues: base branches', () => {
+    const baseBranches = ['main', 'dev'];
+    const assignedIssue = () => issue(1, 'ready-for-pr', { assignees: [{ login: 'busy' }] });
+    const oldAssignment = { 1: { events: [labeled('ready-for-pr', 300), assigned('busy', 300)] } };
+
+    it('keeps an assignee with an open pull request into another listed branch that closes the issue', async () => {
+        const { writes, logger } = await run([assignedIssue()], oldAssignment, {
+            baseBranches,
+            pulls: [pull(5, 'dev', 'Closes #1')]
+        });
+        expect(writes).toEqual([]);
+        expect(logger.lines).toContain('Found 1 open and 0 recently closed pull requests into dev');
+    });
+
+    it('ignores pull requests into other branches with the default base branches', async () => {
+        const { writes } = await run([assignedIssue()], oldAssignment, { pulls: [pull(5, 'dev', 'Closes #1')] });
+        expect(methods(writes)).toEqual(['issues.removeAssignees', 'issues.createComment']);
+    });
+
+    it('ignores a pull request into another listed branch that closes a different issue', async () => {
+        const { writes } = await run([assignedIssue()], oldAssignment, {
+            baseBranches,
+            pulls: [pull(5, 'dev', 'Closes #2. Refs #1')]
+        });
+        expect(methods(writes)).toEqual(['issues.removeAssignees', 'issues.createComment']);
+    });
+
+    it('counts from the close of a pull request into another listed branch', async () => {
+        const closed = { state: 'closed', closed_at: daysAgo(10), updated_at: daysAgo(10) };
+        const { writes } = await run([assignedIssue()], oldAssignment, {
+            baseBranches,
+            pulls: [pull(5, 'dev', 'Fixes #1', closed)]
+        });
+        expect(writes).toEqual([]);
+    });
+
+    it('ignores a pull request that closed before the longer ready period', async () => {
+        const closed = { state: 'closed', closed_at: daysAgo(181), updated_at: daysAgo(181) };
+        const { writes, logger } = await run([assignedIssue()], oldAssignment, {
+            baseBranches,
+            pulls: [pull(5, 'dev', 'Fixes #1', closed)]
+        });
+        expect(logger.lines).toContain('Found 0 open and 0 recently closed pull requests into dev');
+        expect(methods(writes)).toEqual(['issues.removeAssignees', 'issues.createComment']);
+    });
+
+    it('counts the pull requests that GitHub links when the list does not include the default branch', async () => {
+        const openPr = { number: 5, state: 'OPEN', createdAt: daysAgo(200), closedAt: null, author: { login: 'busy' } };
+        const { writes } = await run(
+            [assignedIssue()],
+            { 1: { events: oldAssignment[1].events, prs: [openPr] } },
+            { baseBranches: ['dev'] }
+        );
+        expect(writes).toEqual([]);
+    });
+
+    it('keeps the ready label while an open pull request into another listed branch closes the issue', async () => {
+        const { writes } = await run(
+            [issue(1, 'ready-for-pr')],
+            { 1: { events: [labeled('ready-for-pr', 300)] } },
+            {
+                baseBranches,
+                pulls: [pull(5, 'dev', 'Resolves plotly/example#1', { user: { login: 'drive-by' } })]
+            }
+        );
         expect(writes).toEqual([]);
     });
 });

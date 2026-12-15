@@ -24,6 +24,9 @@ inputs:
   start-date:
     description: Skip issues opened before this date, for example 2026-12-15. Leave empty to include every issue.
     default: ""
+  base-branches:
+    description: Base branches of the pull requests to cover, separated by commas or new lines, for example "main, dev". If you want to cover the default branch, include it in the list. Leave empty to cover only the default branch.
+    default: ""
   dry-run:
     description: Log each change and make none. Set false after you review the first run.
     default: "true"

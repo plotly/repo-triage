@@ -60,6 +60,8 @@ export interface StalePrsOptions extends ActionEnvironment {
     daysBeforeStale: number;
     /** Days after the warning before the close */
     daysBeforeClose: number;
+    /** Base branches to cover. The default is the default branch only. */
+    baseBranches?: string[];
     /** Current time in milliseconds since the epoch */
     now?: number;
 }
@@ -72,9 +74,9 @@ export interface StalePrsOptions extends ActionEnvironment {
  * After `daysBeforeStale` days of waiting, posts the warning message and adds the stale label.
  * After `daysBeforeClose` more days, posts the closing message with the days since the review and closes the pull request.
  * Removes the stale label when the author responds, a maintainer approves, or a maintainer submits a new review.
- * Skips pull requests into a branch other than the default branch, bots, authors with triage access or more, and pull requests opened before the start date. Makes one GraphQL request for each open pull request.
+ * Skips pull requests into a branch not in `baseBranches`, bots, authors with triage access or more, and pull requests opened before the start date. Makes one GraphQL request for each open pull request.
  *
- * @param options - Environment of the action, the stale label, and the day counts
+ * @param options - Environment of the action, the stale label, the day counts, and the base branches
  */
 export async function stalePrs({
     github,
@@ -87,18 +89,23 @@ export async function stalePrs({
     staleLabel,
     daysBeforeStale,
     daysBeforeClose,
+    baseBranches = [repo.defaultBranch],
     now = Date.now()
 }: StalePrsOptions): Promise<void> {
     const { owner, repo: repoName } = repo;
 
-    const prs = await github.paginate(github.rest.pulls.list, {
-        owner,
-        repo: repoName,
-        state: 'open',
-        base: repo.defaultBranch,
-        per_page: 100
-    });
-    logger.info(`Found ${prs.length} open pull requests into ${repo.defaultBranch}`);
+    const prs = [];
+    for (const base of baseBranches) {
+        const branchPrs = await github.paginate(github.rest.pulls.list, {
+            owner,
+            repo: repoName,
+            state: 'open',
+            base,
+            per_page: 100
+        });
+        logger.info(`Found ${branchPrs.length} open pull requests into ${base}`);
+        prs.push(...branchPrs);
+    }
     let skippedOld = 0;
     for (const pr of prs) {
         if (isBeforeStart(pr.created_at, startTime)) {
