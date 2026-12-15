@@ -10,6 +10,8 @@ where X.Y.Z is the semver of the most recent repo-triage release.
 
 ## [Unreleased] -- YYYY-MM-DD
 
+## [0.2.0] -- 2026-12-15
+
 ### Added
 
 - Add the `base-branches` input to `check-pr`, `stale-prs`, and `stale-issues` to cover pull requests into more branches than the default branch [[#6](https://github.com/plotly/repo-triage/pull/6)]
