@@ -85,8 +85,8 @@ Each run logs the number of changes at the end. The stale actions also log the n
 
 Each example workflow has a `workflow_dispatch` trigger. To start a run, go to the Actions tab, select the workflow, and click **Run workflow**.
 
-- `check-pr` takes the number of one pull request. A manual run ignores `start-date`, so it can close a pull request opened before that date. The other skip rules still apply.
-- `check-issue` takes the number of one issue. A manual run does not skip the issue when the user who starts the run has the triage role or more.
+- `check-pr` takes the number of one pull request. A manual run ignores `start-date`, so it can close a pull request opened before that date. The other skip rules still apply. A manual run fails for a number that is not a pull request.
+- `check-issue` takes the number of one issue. A manual run skips a closed issue, and fails for the number of a pull request. It does not skip the issue when the user who starts the run has the triage role or more.
 - The stale workflows take no number. A manual run covers the same items as a scheduled run, and `start-date` applies.
 
 ## Reopen a pull request

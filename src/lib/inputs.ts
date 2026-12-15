@@ -26,7 +26,7 @@ export function parseItemNumber(name: string, value: string): number | null {
     const text = value.trim();
     if (!text) return null;
     const number = Number(text);
-    if (!Number.isSafeInteger(number) || number < 1) {
+    if (!/^\d+$/.test(text) || !Number.isSafeInteger(number) || number < 1) {
         throw new Error(
             `Input ${name} must be a whole number of 1 or more, or empty. The value is ${JSON.stringify(value)}.`
         );

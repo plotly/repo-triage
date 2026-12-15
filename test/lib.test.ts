@@ -25,6 +25,7 @@ describe('inputs', () => {
         expect(() => parseItemNumber('issue-number', '0')).toThrow('issue-number');
         expect(() => parseItemNumber('issue-number', '#42')).toThrow('whole number');
         expect(() => parseItemNumber('issue-number', '1.5')).toThrow('whole number');
+        expect(() => parseItemNumber('issue-number', '1e3')).toThrow('whole number');
     });
 
     it('parses the base branches', () => {

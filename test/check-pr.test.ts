@@ -179,16 +179,26 @@ describe('checkPr: manual run', () => {
     async function runManual(
         pr: Record<string, unknown> | undefined,
         linked: LinkedIssue[] = [],
-        startTime: number | null = null
+        startTime: number | null = null,
+        { baseBranches, issues }: { baseBranches?: string[]; issues?: Record<number, unknown> } = {}
     ) {
         const { github, writes, graphqlCalls } = createMockGitHub({
+            roles: { maintainer: 'maintain' },
             labels: ['ready-for-pr'],
             pullRequests: pr ? { 50: pr } : {},
+            issues,
             graphql: () => linkedIssuesResponse(linked)
         });
         // A workflow_dispatch event has no pull request
         const { env, logger } = createEnvironment(github, { payload: { inputs: {} }, startTime });
-        await checkPr({ ...env, readyLabel: 'ready-for-pr', skipLabels: [], pullRequestNumber: 50, retryDelayMs: 0 });
+        await checkPr({
+            ...env,
+            readyLabel: 'ready-for-pr',
+            skipLabels: ['skip-issue-check'],
+            baseBranches,
+            pullRequestNumber: 50,
+            retryDelayMs: 0
+        });
         return { writes, graphqlCalls, logger };
     }
 
@@ -214,6 +224,32 @@ describe('checkPr: manual run', () => {
         const { writes, logger } = await runManual(pullRequest({ state: 'closed' }));
         expect(writes).toEqual([]);
         expect(logger.lines).toContain('Skip: pull request is not open');
+    });
+
+    it.each([
+        ['a bot', { user: { login: 'dependabot[bot]', type: 'Bot' } }],
+        ['a skip label', { labels: [{ name: 'skip-issue-check' }] }],
+        ['a maintainer', { user: { login: 'maintainer', type: 'User' } }],
+        ['a base branch that is not listed', { base: { ref: 'dev' } }]
+    ])('skips the pull request of the number from %s', async (_name, overrides) => {
+        const { writes, graphqlCalls } = await runManual(pullRequest(overrides), [], Date.parse('2027-01-01'));
+        expect(writes).toEqual([]);
+        expect(graphqlCalls).toEqual([]);
+    });
+
+    it('reads the body of the pull request of the number when its base is another listed branch', async () => {
+        const { writes, graphqlCalls } = await runManual(
+            pullRequest({ base: { ref: 'dev' }, body: 'Closes #7' }),
+            [],
+            null,
+            { baseBranches: ['main', 'dev'], issues: { 7: restIssue(7) } }
+        );
+        expect(graphqlCalls).toEqual([]);
+        expect(writes).toEqual([]);
+    });
+
+    it('fails when the number is not a pull request', async () => {
+        await expect(runManual(undefined)).rejects.toThrow('#50 is not a pull request in plotly/example');
     });
 
     it('fails when the event has no pull request and no number is set', async () => {

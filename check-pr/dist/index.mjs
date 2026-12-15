@@ -22337,6 +22337,14 @@ async function getIssuesFromBody(github, repo, body) {
   }
   return issues;
 }
+async function getPullRequest(github, repo, number) {
+  try {
+    return (await github.rest.pulls.get({ owner: repo.owner, repo: repo.repo, pull_number: number })).data;
+  } catch (error2) {
+    if (isNotFound(error2)) throw new Error(`#${number} is not a pull request in ${repo.owner}/${repo.repo}`);
+    throw error2;
+  }
+}
 async function checkPr({
   github,
   context: context3,
@@ -22352,7 +22360,7 @@ async function checkPr({
   pullRequestNumber = null,
   retryDelayMs = RETRY_DELAY_MS
 }) {
-  const pr = pullRequestNumber ? (await github.rest.pulls.get({ owner: repo.owner, repo: repo.repo, pull_number: pullRequestNumber })).data : context3.payload.pull_request;
+  const pr = pullRequestNumber ? await getPullRequest(github, repo, pullRequestNumber) : context3.payload.pull_request;
   if (!pr) throw new Error("Run check-pr on a pull_request_target event, or set pull-request-number");
   const author = pr.user.login;
   if (pr.state !== "open") {
@@ -26628,7 +26636,7 @@ function parseItemNumber(name, value) {
   const text = value.trim();
   if (!text) return null;
   const number = Number(text);
-  if (!Number.isSafeInteger(number) || number < 1) {
+  if (!/^\d+$/.test(text) || !Number.isSafeInteger(number) || number < 1) {
     throw new Error(
       `Input ${name} must be a whole number of 1 or more, or empty. The value is ${JSON.stringify(value)}.`
     );

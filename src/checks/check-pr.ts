@@ -142,6 +142,17 @@ async function getIssuesFromBody(github: GitHub, repo: Repo, body: string): Prom
     return issues;
 }
 
+async function getPullRequest(github: GitHub, repo: Repo, number: number): Promise<PullRequestPayload> {
+    try {
+        return (await github.rest.pulls.get({ owner: repo.owner, repo: repo.repo, pull_number: number }))
+            .data as PullRequestPayload;
+    } catch (error) {
+        // The API answers 404 for the number of an issue too
+        if (isNotFound(error)) throw new Error(`#${number} is not a pull request in ${repo.owner}/${repo.repo}`);
+        throw error;
+    }
+}
+
 export interface CheckPrOptions extends ActionEnvironment {
     readyLabel: string;
     skipLabels: string[];
@@ -165,9 +176,10 @@ export interface CheckPrOptions extends ActionEnvironment {
  * For a pull request into another branch, the linked issues are the issues that the body closes with a closing keyword, such as `Closes #12`.
  *
  * When `pullRequestNumber` is set, gets that pull request from the API in place of the pull request of the event, and ignores the start date.
+ * A manual run does not wait for GitHub to link the issues of a new pull request.
  *
  * @param options - Environment of the action, the ready label, the skip labels, the base branches, and the pull request number
- * @throws When the event has no pull request and `pullRequestNumber` is not set
+ * @throws When the event has no pull request and `pullRequestNumber` is not set, or when `pullRequestNumber` is not a pull request in the repository
  */
 export async function checkPr({
     github,
@@ -185,8 +197,7 @@ export async function checkPr({
     retryDelayMs = RETRY_DELAY_MS
 }: CheckPrOptions): Promise<void> {
     const pr = pullRequestNumber
-        ? ((await github.rest.pulls.get({ owner: repo.owner, repo: repo.repo, pull_number: pullRequestNumber }))
-              .data as PullRequestPayload)
+        ? await getPullRequest(github, repo, pullRequestNumber)
         : (context.payload.pull_request as PullRequestPayload | undefined);
     if (!pr) throw new Error('Run check-pr on a pull_request_target event, or set pull-request-number');
     const author = pr.user.login;

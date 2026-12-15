@@ -123,6 +123,14 @@ describe('checkIssue', () => {
             expect(logger.lines).toContain('Skip: issue is not open');
         });
 
+        it.each([
+            ['a bot', { user: { login: 'renovate[bot]', type: 'Bot' } }],
+            ['a maintainer', { user: { login: 'maintainer', type: 'User' } }]
+        ])('skips the issue of the number from %s', async (_name, overrides) => {
+            const { writes } = await runManual(restIssue(overrides));
+            expect(writes).toEqual([]);
+        });
+
         it('fails when the number is a pull request', async () => {
             await expect(runManual(restIssue({ pull_request: {} }))).rejects.toThrow('#9 is a pull request');
         });
