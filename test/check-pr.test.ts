@@ -115,6 +115,65 @@ describe('checkPr', () => {
         expect(firstComment(writes)).toContain('The linked issue #7 is assigned to another user');
     });
 
+    it('passes a pull request when every linked issue passes', async () => {
+        const { writes, logger } = await run({
+            linked: [
+                { number: 7, labels: ['ready-for-pr'] },
+                { number: 8, labels: ['ready-for-pr'], assignees: ['someone', 'drive-by'] }
+            ]
+        });
+        expect(writes).toEqual([]);
+        expect(logger.lines).toContain('Pass: every linked issue (#7, #8) is ready and open to drive-by');
+    });
+
+    it.each<[string, LinkedIssue, string]>([
+        ['closed', { number: 8, state: 'CLOSED', labels: ['ready-for-pr'] }, 'the linked issue #8 has been closed'],
+        ['not ready', { number: 8 }, "The linked issue #8 doesn't have the `ready-for-pr` label"],
+        [
+            'assigned to another user',
+            { number: 8, labels: ['ready-for-pr'], assignees: ['someone'] },
+            'The linked issue #8 is assigned to another user'
+        ]
+    ])('closes a pull request when one of its linked issues is %s', async (_name, issue, text) => {
+        const ready = { number: 7, labels: ['ready-for-pr'] };
+        for (const linked of [
+            [ready, issue],
+            [issue, ready]
+        ]) {
+            const { writes } = await run({ linked });
+            expect(methods(writes)).toEqual(['issues.createComment', 'pulls.update']);
+            expect(firstComment(writes)).toContain(text);
+        }
+    });
+
+    it('closes a pull request when the last of 100 linked issues is not ready', async () => {
+        const linked: LinkedIssue[] = Array.from({ length: 99 }, (_, index) => ({
+            number: index + 1,
+            labels: ['ready-for-pr']
+        }));
+        linked.push({ number: 100 });
+        const { writes } = await run({
+            mock: {
+                // GitHub returns only as many issues as the query asks for
+                graphql: (query) => {
+                    const limit = Number(query.match(/closingIssuesReferences\(first: (\d+)\)/)?.[1]);
+                    return linkedIssuesResponse(linked.slice(0, limit));
+                }
+            }
+        });
+        expect(firstComment(writes)).toContain('The linked issue #100 ');
+    });
+
+    it('ignores an issue in another repository when an issue in this repository passes', async () => {
+        const { writes } = await run({
+            linked: [
+                { number: 7, labels: ['ready-for-pr'] },
+                { number: 8, repository: 'plotly/other' }
+            ]
+        });
+        expect(writes).toEqual([]);
+    });
+
     it('encodes the ready label in the search link', async () => {
         const { writes } = await run({
             linked: [{ number: 7, labels: ['Status: Ready'], assignees: ['someone'] }],
@@ -129,7 +188,7 @@ describe('checkPr', () => {
         const { writes } = await run({
             linked: [{ number: 7, labels: ['ready-for-pr'], repository: 'plotly/other' }]
         });
-        expect(firstComment(writes)).toContain("This pull request isn't linked to an issue");
+        expect(firstComment(writes)).toContain("This pull request isn't linked to an issue in this repository.");
     });
 
     it.each([
@@ -283,7 +342,7 @@ describe('checkPr: base branches', () => {
         });
         expect(graphqlCalls).toEqual([]);
         expect(writes).toEqual([]);
-        expect(logger.lines).toContain('Pass: issue #7 is ready and open to drive-by');
+        expect(logger.lines).toContain('Pass: every linked issue (#7) is ready and open to drive-by');
     });
 
     it('closes a pull request into another listed branch whose body closes no issue, without a retry', async () => {
@@ -323,29 +382,33 @@ describe('checkPr: base branches', () => {
         expect(firstComment(writes)).toContain("This pull request isn't linked to an issue");
     });
 
-    it('passes when one of the referenced issues passes', async () => {
+    it('closes a pull request when one of the referenced issues fails', async () => {
         const { writes } = await run({
             baseBranches,
             pr: intoDev('Fixes #6\nCloses plotly/example#7'),
-            mock: { issues: { 6: restIssue(6, { labels: [] }), 7: restIssue(7) } }
+            mock: { issues: { 6: restIssue(6), 7: restIssue(7, { labels: [] }) } }
         });
-        expect(writes).toEqual([]);
+        expect(methods(writes)).toEqual(['issues.createComment', 'pulls.update']);
+        expect(firstComment(writes)).toContain("The linked issue #7 doesn't have the");
     });
 
-    it('checks 10 issues at most and skips references to pull requests', async () => {
+    it.each([
+        ['closes a pull request when the last of 30 references fails', 17, ['issues.createComment', 'pulls.update']],
+        ['does not read a reference after the first 30', 18, []]
+    ])('%s', async (_name, readyCount, expected) => {
         const pulls = Object.fromEntries(
             Array.from({ length: 12 }, (_, index) => [index + 1, restIssue(index + 1, { pull_request: {} })])
         );
-        const notReady = Object.fromEntries(
-            Array.from({ length: 10 }, (_, index) => [index + 20, restIssue(index + 20, { labels: [] })])
+        const ready = Object.fromEntries(
+            Array.from({ length: readyCount }, (_, index) => [index + 20, restIssue(index + 20)])
         );
-        const references = [...Object.keys(pulls), ...Object.keys(notReady), '40'].map((number) => `Closes #${number}`);
+        const references = [...Object.keys(pulls), ...Object.keys(ready), '40'].map((number) => `Closes #${number}`);
         const { writes } = await run({
             baseBranches,
             pr: intoDev(references.join('\n')),
-            mock: { issues: { ...pulls, ...notReady, 40: restIssue(40) } }
+            mock: { issues: { ...pulls, ...ready, 40: restIssue(40, { labels: [] }) } }
         });
-        expect(firstComment(writes)).toContain("The linked issue #20 doesn't have the");
+        expect(methods(writes)).toEqual(expected);
     });
 
     it('fails the run on an unexpected error from the issue request', async () => {

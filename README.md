@@ -4,12 +4,14 @@ GitHub Actions that enforce an issue-first contribution process. A maintainer ap
 
 | Action         | Trigger               | What it does                                                                                                        |
 | -------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `check-pr`     | `pull_request_target` | Closes a pull request that does not link an open issue with the ready label, unassigned or assigned to the author   |
+| `check-pr`     | `pull_request_target` | Closes a pull request unless it links an issue, and every linked issue is open, ready, and free or the author's own |
 | `check-issue`  | `issues: opened`      | Closes a new issue that did not come from an issue template                                                         |
 | `stale-issues` | `schedule`            | Removes idle assignees and the ready label from ready issues. Closes needs-info issues whose author does not reply. |
 | `stale-prs`    | `schedule`            | Warns, then closes, pull requests that wait on the author after a maintainer review                                 |
 
 `check-pr`, `check-issue`, and `stale-prs` skip bots and users with the triage role or more. `stale-issues` keeps every assignee with the triage role or more, but its other rules apply to every issue.
+
+`check-pr` ignores linked issues in other repositories. A pull request that links only such issues counts as a pull request with no linked issue.
 
 Each action posts a message when it closes an item, warns, or removes an assignee or the ready label.
 
@@ -21,7 +23,7 @@ Each action posts a message when it closes an item, warns, or removes an assigne
 4. Add the repository variable `ISSUE_CHECK_START_DATE`, for example `2026-12-15`, under Settings > Secrets and variables > Actions > Variables.
 5. Add the Actions policy that allows `pull_request_target` for `.github/workflows/check-pr-linked-issue.yml`. Without the policy, the workflow fails with `startup_failure`.
 6. Copy the workflows from [`examples/workflows/`](examples/workflows/) to `.github/workflows/`. Replace `<full-commit-sha>` with the commit of a release, and keep the version comment.
-7. Update `CONTRIBUTING.md` and the pull request template. A contributor must link the issue with `Closes #<number>`.
+7. Update `CONTRIBUTING.md` and the pull request template. A contributor must link the issue with `Closes #<number>`. If a pull request links more than one issue, each issue must pass the check.
 8. In the two check workflows, change `${{ inputs.dry-run || false }}` to `true`. Review the logs of the first few runs, then change it back.
 9. Run the two stale workflows by hand, and review the log of each run. Then change `dry-run: true` to `${{ inputs.dry-run || false }}` in a reviewed pull request.
 
@@ -100,9 +102,9 @@ The actions bundle their messages. The text of each message is in [`messages/`](
 | File                            | Action         | Posted when                                                                  |
 | ------------------------------- | -------------- | ---------------------------------------------------------------------------- |
 | `pr-no-linked-issue.md`         | `check-pr`     | A pull request links no issue                                                |
-| `pr-issue-closed.md`            | `check-pr`     | Every linked issue is closed                                                 |
-| `pr-issue-not-ready.md`         | `check-pr`     | No open linked issue has the ready label                                     |
-| `pr-issue-assigned-to-other.md` | `check-pr`     | Every linked issue with the ready label is assigned only to other users      |
+| `pr-issue-closed.md`            | `check-pr`     | A linked issue is closed                                                     |
+| `pr-issue-not-ready.md`         | `check-pr`     | No linked issue is closed, but one does not have the ready label             |
+| `pr-issue-assigned-to-other.md` | `check-pr`     | Every linked issue is open and ready, but one is assigned only to others     |
 | `issue-no-template.md`          | `check-issue`  | An issue opens without a label from an issue template                        |
 | `issue-unassigned.md`           | `stale-issues` | An assignee opens no pull request for a ready issue in the unassign period   |
 | `issue-ready-removed.md`        | `stale-issues` | A ready issue has no assignee and no new pull request for the unready period |
@@ -113,7 +115,7 @@ The actions bundle their messages. The text of each message is in [`messages/`](
 Placeholders:
 
 - `{user}`: the login of the user that the message addresses
-- `{issue}`: the number of the linked issue
+- `{issue}`: the number of the first linked issue with the problem that the message describes
 - `{days}`: the number of days in the rule that the message describes
 - `{ready_label}`: the value of `ready-label`
 - `{ready_label_query}`: the value of `ready-label` in quotes, encoded for a search URL
@@ -135,7 +137,7 @@ The actions read only this syntax, which GitHub documents in [Linking a pull req
 
 Each action handles the listed branches as follows:
 
-- `check-pr` checks the first 10 issues that the body closes, with the same rules as the issues that GitHub links. It reads at most 30 references.
+- `check-pr` checks the issues that the body closes, with the same rules as the issues that GitHub links. It reads the first 30 references in the body, or the first 100 issues that GitHub links.
 - `stale-prs` lists the open pull requests of each branch
 - `stale-issues` counts a pull request as linked when its body closes the issue. It reads the open pull requests, and the closed pull requests that changed in the longer of the two ready periods. It always counts the pull requests that GitHub links, also when the list does not include the default branch.
 
@@ -212,7 +214,7 @@ flowchart TD
     D -- No assignee or pull request in 180 days --> D1[stale-issues: remove the label]
     D --> E[Contributor opens a pull request<br>that closes the issue]
     D -. Assignee opens no pull request in 30 days .-> D2[stale-issues: remove the assignee]
-    E --> F{check-pr:<br>open, ready issue,<br>free or assigned to the author?}
+    E --> F{check-pr:<br>every linked issue open, ready,<br>and free or assigned to the author?}
     F -- No --> F1[Close the pull request]
     F -- Yes --> G[Maintainer review]
     G -- Changes requested --> H{Author responds?}

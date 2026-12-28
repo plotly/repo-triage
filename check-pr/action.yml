@@ -1,5 +1,5 @@
 name: repo-triage check-pr
-description: Close a pull request that does not link an open issue with the ready label, unassigned or assigned to the author.
+description: Close a pull request unless it links an issue, and every linked issue is open, has the ready label, and is unassigned or assigned to the author.
 author: Plotly
 
 inputs:

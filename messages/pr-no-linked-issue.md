@@ -1,6 +1,6 @@
 @{user}, thanks for contributing to our project! To help us manage a large volume of pull requests, we do require that you follow our guidelines in [`CONTRIBUTING.md`](https://github.com/{repository}/blob/{default_branch}/CONTRIBUTING.md).
 
-This pull request isn't linked to an issue. Since we don't have the resources to review it right now, we're closing it.
+This pull request isn't linked to an issue in this repository. Since we don't have the resources to review it right now, we're closing it.
 
 To continue:
 

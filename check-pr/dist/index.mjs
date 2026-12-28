@@ -22273,14 +22273,13 @@ var isNotFound = (error2) => error2?.status === 404;
 
 // src/checks/check-pr.ts
 var RETRY_DELAY_MS = 1e4;
-var MAX_LINKED_ISSUES = 10;
 var MAX_ISSUE_REQUESTS = 30;
 var MISSING_ISSUE_STATUSES = [404, 410, 422];
 var LINKED_ISSUES_QUERY = `
     query($owner: String!, $repo: String!, $number: Int!) {
         repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-                closingIssuesReferences(first: 10) {
+                closingIssuesReferences(first: 100) {
                     nodes {
                         number
                         state
@@ -22319,7 +22318,6 @@ async function getIssuesFromBody(github, repo, body) {
   const issues = [];
   const repoUrl = `/repos/${repo.owner}/${repo.repo}`.toLowerCase();
   for (const number of parseClosingIssues(body, repo).slice(0, MAX_ISSUE_REQUESTS)) {
-    if (issues.length >= MAX_LINKED_ISSUES) break;
     let issue2;
     try {
       issue2 = (await github.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number })).data;
@@ -22407,16 +22405,17 @@ async function checkPr({
     logger.info(`Read the linked issues from the body, because ${pr.base.ref} is not the default branch`);
     issues = await getIssuesFromBody(github, repo, pr.body ?? "");
   }
-  const openIssues = issues.filter((issue3) => issue3.isOpen);
-  const readyIssues = openIssues.filter((issue3) => issue3.labels.includes(readyLabel));
-  const authorIssue = readyIssues.find((issue3) => issue3.assignees.length === 0 || issue3.assignees.includes(author));
+  const closedIssue = issues.find((issue3) => !issue3.isOpen);
+  const notReadyIssue = issues.find((issue3) => !issue3.labels.includes(readyLabel));
+  const takenIssue = issues.find((issue3) => issue3.assignees.length > 0 && !issue3.assignees.includes(author));
   let failure;
   if (issues.length === 0) failure = ["pr-no-linked-issue"];
-  else if (openIssues.length === 0) failure = ["pr-issue-closed", issues[0]?.number];
-  else if (readyIssues.length === 0) failure = ["pr-issue-not-ready", openIssues[0]?.number];
-  else if (!authorIssue) failure = ["pr-issue-assigned-to-other", readyIssues[0]?.number];
+  else if (closedIssue) failure = ["pr-issue-closed", closedIssue.number];
+  else if (notReadyIssue) failure = ["pr-issue-not-ready", notReadyIssue.number];
+  else if (takenIssue) failure = ["pr-issue-assigned-to-other", takenIssue.number];
   else {
-    logger.info(`Pass: issue #${authorIssue.number} is ready and open to ${author}`);
+    const numbers = issues.map((issue3) => `#${issue3.number}`).join(", ");
+    logger.info(`Pass: every linked issue (${numbers}) is ready and open to ${author}`);
     return;
   }
   const [name, issue2] = failure;
@@ -26682,7 +26681,7 @@ var pr_issue_closed_default = "@{user}, the linked issue #{issue} has been close
 var pr_issue_not_ready_default = "@{user}, thanks for contributing to our project! To help us manage a large volume of pull requests, we do require that you follow our guidelines in [`CONTRIBUTING.md`](https://github.com/{repository}/blob/{default_branch}/CONTRIBUTING.md).\n\nThe linked issue #{issue} doesn't have the `{ready_label}` label. Since we don't have the resources to review this pull request right now, we're closing it.\n\nTo continue:\n\n1. Request that a maintainer add the `{ready_label}` label and assign the issue to you\n1. Ask a maintainer to reopen this pull request\n";
 
 // messages/pr-no-linked-issue.md
-var pr_no_linked_issue_default = "@{user}, thanks for contributing to our project! To help us manage a large volume of pull requests, we do require that you follow our guidelines in [`CONTRIBUTING.md`](https://github.com/{repository}/blob/{default_branch}/CONTRIBUTING.md).\n\nThis pull request isn't linked to an issue. Since we don't have the resources to review it right now, we're closing it.\n\nTo continue:\n\n1. Find or open an issue for the change\n1. Wait for a maintainer to add the `{ready_label}` label and assign the issue to you\n1. Add `Closes #<issue number>` to the pull request body, and ask a maintainer to reopen the pull request\n";
+var pr_no_linked_issue_default = "@{user}, thanks for contributing to our project! To help us manage a large volume of pull requests, we do require that you follow our guidelines in [`CONTRIBUTING.md`](https://github.com/{repository}/blob/{default_branch}/CONTRIBUTING.md).\n\nThis pull request isn't linked to an issue in this repository. Since we don't have the resources to review it right now, we're closing it.\n\nTo continue:\n\n1. Find or open an issue for the change\n1. Wait for a maintainer to add the `{ready_label}` label and assign the issue to you\n1. Add `Closes #<issue number>` to the pull request body, and ask a maintainer to reopen the pull request\n";
 
 // messages/pr-stale-close.md
 var pr_stale_close_default = "@{user}, it's been {days} days since the last review on this pull request and we haven't heard back, so we're going to close it for now. When you find time, reply to the review comments and ask a maintainer to reopen this pull request. We'll be happy to take another look.\n\nThanks again for contributing!\n";
