@@ -10,6 +10,14 @@ where X.Y.Z is the semver of the most recent repo-triage release.
 
 ## [Unreleased] -- YYYY-MM-DD
 
+### Changed
+
+- State in the `pr-no-linked-issue` message that the linked issue must be in the same repository as the pull request [[#16](https://github.com/plotly/repo-triage/pull/16)]
+
+### Fixed
+
+- Close a pull request in `check-pr` when **any** linked issue is closed, not ready, or assigned to another user [[#16](https://github.com/plotly/repo-triage/pull/16)]
+
 ## [0.2.0] -- 2026-12-15
 
 ### Added
