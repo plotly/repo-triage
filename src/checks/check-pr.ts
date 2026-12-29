@@ -8,20 +8,20 @@ import { type ApiLabel, type GitHub, isNotFound, labelName, type Repo } from '..
 // GitHub can link the issues of a new pull request a few seconds after the `opened` event
 const RETRY_DELAY_MS = 10_000;
 
-// The same limit as the GraphQL query
-const MAX_LINKED_ISSUES = 10;
-
-// A reference to a pull request also costs a request, so a long body cannot cause many requests
+// Each reference in a body costs a request, so a long body cannot cause many requests
 const MAX_ISSUE_REQUESTS = 30;
 
 // GitHub answers 404 for a number without an issue, 410 for a deleted issue, and 422 for a number that it rejects
 const MISSING_ISSUE_STATUSES = [404, 410, 422];
 
+// The GitHub docs say that a pull request can link 10 issues at most.
+// The query asks for 100, the most that one request returns, so the check does not depend on that limit.
+// https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue
 const LINKED_ISSUES_QUERY = `
     query($owner: String!, $repo: String!, $number: Int!) {
         repository(owner: $owner, name: $repo) {
             pullRequest(number: $number) {
-                closingIssuesReferences(first: 10) {
+                closingIssuesReferences(first: 100) {
                     nodes {
                         number
                         state
@@ -109,7 +109,7 @@ async function getLinkedIssues(github: GitHub, repo: Repo, number: number): Prom
 /**
  * Get the issues that a pull request body closes with a closing keyword.
  *
- * Makes one REST request for each referenced number, and stops after 10 issues or 30 requests.
+ * Makes one REST request for each referenced number, and reads only the first 30 numbers.
  * Ignores a number that is a pull request, an issue that does not exist, and an issue that moved to another repository.
  *
  * @param github - Octokit client
@@ -121,7 +121,6 @@ async function getIssuesFromBody(github: GitHub, repo: Repo, body: string): Prom
     const issues: LinkedIssue[] = [];
     const repoUrl = `/repos/${repo.owner}/${repo.repo}`.toLowerCase();
     for (const number of parseClosingIssues(body, repo).slice(0, MAX_ISSUE_REQUESTS)) {
-        if (issues.length >= MAX_LINKED_ISSUES) break;
         let issue: RestIssue;
         try {
             issue = (await github.rest.issues.get({ owner: repo.owner, repo: repo.repo, issue_number: number }))
@@ -164,10 +163,11 @@ export interface CheckPrOptions extends ActionEnvironment {
 }
 
 /**
- * Close a pull request that does not link an approved issue open to its author.
+ * Close a pull request that links no issue, or links an issue that is not approved and open to its author.
  *
- * A pull request passes when one linked issue in this repository is open, has the ready label, and either has no assignee or has the author as an assignee.
- * On a failure, posts the message for the first failed check and closes the pull request.
+ * A pull request passes when it links an issue in this repository, and every such issue is open, has the ready label, and either has no assignee or has the author as an assignee.
+ * Reads the first 100 issues that GitHub links or the first 30 references in the body, and ignores the issues in other repositories.
+ * On a failure, posts the message for the first failed check, with the first issue that fails it, and closes the pull request.
  * Skips a pull request that is not open, targets a branch not in `baseBranches`, opened before the start date, from a bot, with a skip label, or from a user with triage access or more.
  * Also skips the pull request and logs a warning when the ready label does not exist in the repository.
  *
@@ -251,18 +251,20 @@ export async function checkPr({
         issues = await getIssuesFromBody(github, repo, pr.body ?? '');
     }
 
-    // A closed issue keeps its labels, so its ready label does not approve new work
-    const openIssues = issues.filter((issue) => issue.isOpen);
-    const readyIssues = openIssues.filter((issue) => issue.labels.includes(readyLabel));
-    const authorIssue = readyIssues.find((issue) => issue.assignees.length === 0 || issue.assignees.includes(author));
+    // The pull request can hold work for every linked issue, so one approved issue does not approve the others.
+    // A closed issue keeps its labels, so its ready label does not approve new work.
+    const closedIssue = issues.find((issue) => !issue.isOpen);
+    const notReadyIssue = issues.find((issue) => !issue.labels.includes(readyLabel));
+    const takenIssue = issues.find((issue) => issue.assignees.length > 0 && !issue.assignees.includes(author));
 
     let failure: [MessageName, number?];
     if (issues.length === 0) failure = ['pr-no-linked-issue'];
-    else if (openIssues.length === 0) failure = ['pr-issue-closed', issues[0]?.number];
-    else if (readyIssues.length === 0) failure = ['pr-issue-not-ready', openIssues[0]?.number];
-    else if (!authorIssue) failure = ['pr-issue-assigned-to-other', readyIssues[0]?.number];
+    else if (closedIssue) failure = ['pr-issue-closed', closedIssue.number];
+    else if (notReadyIssue) failure = ['pr-issue-not-ready', notReadyIssue.number];
+    else if (takenIssue) failure = ['pr-issue-assigned-to-other', takenIssue.number];
     else {
-        logger.info(`Pass: issue #${authorIssue.number} is ready and open to ${author}`);
+        const numbers = issues.map((issue) => `#${issue.number}`).join(', ');
+        logger.info(`Pass: every linked issue (${numbers}) is ready and open to ${author}`);
         return;
     }
 
